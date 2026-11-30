@@ -136,6 +136,7 @@ export default async function SettingsPage() {
                 labelHeightMm: pharmacy.labelHeightMm,
                 labelRotate: pharmacy.labelRotate,
                 labelLogo: pharmacy.labelLogo,
+                labelTemplate: pharmacy.labelTemplate,
               }}
               sample={sampleLabel(createTranslator(getMessages(locale)), pharmacy, branch, locale, now())}
               words={stickerWords(createTranslator(getMessages(locale)))}

@@ -65,20 +65,17 @@ export async function PatientForm({
           {Object.entries(hidden).map(([name, value]) => (
             <input key={name} type="hidden" name={name} value={value} />
           ))}
-          <Field label={t("dispensing.patientName")} htmlFor="label-patient" className="sm:col-span-3" required>
-            <Input id="label-patient" name="patient" defaultValue={values.patientName} maxLength={100} required />
+          <Field label={t("dispensing.patientName")} htmlFor="label-patient" className="sm:col-span-3">
+            <Input id="label-patient" name="patient" defaultValue={values.patientName} maxLength={100} />
           </Field>
           <Field
             label={t("dispensing.pharmacist")}
             htmlFor="label-pharmacist"
             className="sm:col-span-3"
             hint={pharmacists.length === 0 ? t("dispensing.noLicensedPharmacist") : undefined}
-            required
           >
-            <Select id="label-pharmacist" name="pharmacist" defaultValue={values.pharmacistId ?? ""} required>
-              <option value="" disabled>
-                {t("dispensing.chooseGroup")}
-              </option>
+            <Select id="label-pharmacist" name="pharmacist" defaultValue={values.pharmacistId ?? ""}>
+              <option value="">{t("dispensing.pharmacistBlank")}</option>
               {pharmacists.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} · {p.license}
@@ -86,8 +83,8 @@ export async function PatientForm({
               ))}
             </Select>
           </Field>
-          <Field label={t("dispensing.group")} htmlFor="label-group" className="sm:col-span-2" required>
-            <Select id="label-group" name="group" defaultValue={values.patient.group ?? ""} required>
+          <Field label={t("dispensing.group")} htmlFor="label-group" className="sm:col-span-2">
+            <Select id="label-group" name="group" defaultValue={values.patient.group ?? ""}>
               <option value="" disabled>
                 {t("dispensing.chooseGroup")}
               </option>

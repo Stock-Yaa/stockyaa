@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { INVOICE_DATE_FORMATS, LABEL_PRESETS, pharmacies } from "@/db/schema";
+import { INVOICE_DATE_FORMATS, LABEL_PRESETS, LABEL_TEMPLATES, pharmacies } from "@/db/schema";
 import { MAX_LABEL_MM, MIN_LABEL_MM } from "@/lib/label-layout";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
@@ -237,6 +237,7 @@ const MAX_LOGO_LENGTH = 200_000;
 const labelSettingsSchema = z
   .object({
     labelPreset: z.enum(LABEL_PRESETS, { error: "settings.invalidOption" }),
+    labelTemplate: z.enum(LABEL_TEMPLATES, { error: "settings.invalidOption" }),
     labelWidthMm: z.preprocess((v) => (v === "" || v === undefined ? null : v), positiveInt.nullable()),
     labelHeightMm: z.preprocess((v) => (v === "" || v === undefined ? null : v), positiveInt.nullable()),
     labelRotate: checkbox,
@@ -257,7 +258,7 @@ const labelSettingsSchema = z
     }
   });
 
-/** The dispensing label sticker: size, rotation and logo (admins). */
+/** The dispensing label sticker: size, rotation, logo and default template (admins). */
 export async function updateLabelSettings(formData: FormData): Promise<ActionState> {
   const { user, pharmacy } = await requirePharmacy();
   const t = await getT();
@@ -283,6 +284,7 @@ export async function updateLabelSettings(formData: FormData): Promise<ActionSta
       labelHeightMm: custom ? v.labelHeightMm : null,
       labelRotate: v.labelRotate,
       labelLogo: v.labelLogo || null,
+      labelTemplate: v.labelTemplate,
     })
     .where(eq(pharmacies.id, pharmacy.id));
 

@@ -91,6 +91,7 @@ export async function LabelsView({
           }}
           size={labelSize(pharmacy)}
           words={stickerWords(labelT)}
+          defaultTemplate={pharmacy.labelTemplate}
           record={{ branchId: branch.id, saleId }}
         />
       )}

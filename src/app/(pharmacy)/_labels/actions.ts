@@ -3,7 +3,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { LABEL_LANGUAGES, LABEL_PRESETS, dispensedLabels, products, sales, users } from "@/db/schema";
+import { LABEL_LANGUAGES, LABEL_PRESETS, LABEL_TEMPLATES, dispensedLabels, products, sales, users } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import type { ActionState } from "@/lib/action";
 import { requirePharmacy } from "@/lib/auth";
@@ -19,13 +19,17 @@ const slotsSchema = z
   >)
   .nullable();
 
+// Empty fields are allowed: they print as a line to write on by hand.
 const labelSchema = z.object({
-  productId: z.uuid(),
-  drugName: text(300).min(1),
+  /** Null for a blank label printed from the label page's own button. */
+  productId: z.uuid().nullable(),
+  template: z.enum(LABEL_TEMPLATES),
+  copies: z.number().int().min(1).max(100),
+  drugName: text(300),
   strength: text(100),
-  quantity: text(100).min(1),
-  indication: text(500).min(1),
-  directions: text(2000).min(1),
+  quantity: text(100),
+  indication: text(500),
+  directions: text(2000),
   slots: slotsSchema,
   warnings: z.array(text(500)).max(10),
   secondSticker: z.array(text(500)).max(10),
@@ -35,8 +39,8 @@ const labelSchema = z.object({
 const recordSchema = z.object({
   branchId: z.uuid(),
   saleId: z.uuid().nullable(),
-  pharmacistId: z.uuid(),
-  patientName: text(200).min(1),
+  pharmacistId: z.uuid().nullable(),
+  patientName: text(200),
   language: z.enum(LABEL_LANGUAGES),
   preset: z.enum(LABEL_PRESETS),
   labels: z.array(labelSchema).min(1).max(100),
@@ -46,8 +50,8 @@ export type PrintedLabelsPayload = z.infer<typeof recordSchema>;
 
 /**
  * Records the labels being printed (Thai GPP: what was dispensed, to whom, by
- * which pharmacist). Called just before the print dialog opens; nothing is
- * printed if this fails.
+ * which pharmacist), including blank labels written by hand. Called just
+ * before the print dialog opens; nothing is printed if this fails.
  */
 export async function recordPrintedLabels(payload: PrintedLabelsPayload): Promise<ActionState> {
   const { user, pharmacy, branch } = await requirePharmacy();
@@ -66,18 +70,24 @@ export async function recordPrintedLabels(payload: PrintedLabelsPayload): Promis
       .where(and(eq(sales.id, data.saleId), inScope(sales, branchScope(branch))));
     if (!sale) return { ok: false, message: t("common.notFound") };
   }
-  const [pharmacist] = await db
-    .select({ id: users.id, name: users.name, license: users.pharmacistLicense })
-    .from(users)
-    .where(and(eq(users.id, data.pharmacistId), eq(users.pharmacyId, pharmacy.id), eq(users.isActive, true)));
-  if (!pharmacist?.license?.trim()) return { ok: false, message: t("dispensing.pharmacistLicenseMissing") };
+  // No pharmacist chosen: the name and licence are written by hand.
+  let pharmacist: { id: string; name: string; license: string | null } | null = null;
+  if (data.pharmacistId) {
+    [pharmacist = null] = await db
+      .select({ id: users.id, name: users.name, license: users.pharmacistLicense })
+      .from(users)
+      .where(and(eq(users.id, data.pharmacistId), eq(users.pharmacyId, pharmacy.id), eq(users.isActive, true)));
+    if (!pharmacist) return { ok: false, message: t("common.notFound") };
+  }
 
-  const productIds = [...new Set(data.labels.map((l) => l.productId))];
-  const known = await db
-    .select({ id: products.id })
-    .from(products)
-    .where(and(eq(products.pharmacyId, pharmacy.id), inArray(products.id, productIds)));
-  if (known.length !== productIds.length) return { ok: false, message: t("common.notFound") };
+  const productIds = [...new Set(data.labels.map((l) => l.productId).filter((id): id is string => id !== null))];
+  if (productIds.length > 0) {
+    const known = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.pharmacyId, pharmacy.id), inArray(products.id, productIds)));
+    if (known.length !== productIds.length) return { ok: false, message: t("common.notFound") };
+  }
 
   await db.insert(dispensedLabels).values(
     data.labels.map((label) => ({
@@ -86,12 +96,14 @@ export async function recordPrintedLabels(payload: PrintedLabelsPayload): Promis
       saleId: data.saleId,
       productId: label.productId,
       userId: user.id,
-      pharmacistId: pharmacist.id,
-      pharmacistName: pharmacist.name,
-      pharmacistLicense: licenseNumber(pharmacist.license),
+      pharmacistId: pharmacist?.id ?? null,
+      pharmacistName: pharmacist?.name ?? "",
+      pharmacistLicense: licenseNumber(pharmacist?.license),
       patientName: data.patientName,
       language: data.language,
       preset: data.preset,
+      template: label.template,
+      copies: label.copies,
       indication: label.indication,
       printed: {
         drugName: label.drugName,

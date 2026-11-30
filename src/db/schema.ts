@@ -93,6 +93,9 @@ export const TRANSFER_STATUSES = ["in_transit", "received", "cancelled"] as cons
 // the stickers are sold, or a custom size laid out like the nearest preset.
 export const LABEL_PRESETS = ["standard", "compact", "large", "xl", "custom"] as const;
 export const LABEL_LANGUAGES = ["th", "en"] as const;
+// Layouts of the dispensing label on the same label data: with time-of-day
+// boxes, text only (more room for directions), or blank to write by hand.
+export const LABEL_TEMPLATES = ["standard", "textOnly", "blank"] as const;
 
 // ---------------------------------------------------------------------------
 // Platform (super admin)
@@ -181,6 +184,8 @@ export const pharmacies = pgTable("pharmacies", {
   labelRotate: boolean("label_rotate").notNull().default(false),
   // Logo for the label, already black and white, as a small PNG data URL.
   labelLogo: text("label_logo"),
+  // The label template chosen by default; the pharmacist can change it per label.
+  labelTemplate: text("label_template", { enum: LABEL_TEMPLATES }).notNull().default("standard"),
   createdAt: createdAt(),
 });
 
@@ -1248,6 +1253,9 @@ export const dispensedLabels = pgTable(
     patientName: text("patient_name").notNull(),
     language: text("language", { enum: LABEL_LANGUAGES }).notNull(),
     preset: text("preset", { enum: LABEL_PRESETS }).notNull(),
+    // The template printed; a blank label has no product and is written by hand.
+    template: text("template", { enum: LABEL_TEMPLATES }).notNull().default("standard"),
+    copies: integer("copies").notNull().default(1),
     indication: text("indication").notNull(),
     /** The label exactly as printed (drug, quantity, directions, slots, warnings). */
     printed: jsonb("printed").$type<Record<string, unknown>>().notNull(),

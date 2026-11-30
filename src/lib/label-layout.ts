@@ -1,18 +1,29 @@
-import type { LABEL_LANGUAGES, LABEL_PRESETS } from "@/db/schema";
-import type { Translate } from "@/i18n/messages";
+import type { LABEL_LANGUAGES, LABEL_PRESETS, LABEL_TEMPLATES } from "@/db/schema";
+import type { MessageKey, Translate } from "@/i18n/messages";
 import type { Directions } from "./dosing";
 
 /*
  * The dispensing label as printed: what it must contain (Thai GPP, clause 16
  * of the 2014 Ministry of Public Health notification), the sticker presets and
  * the time-of-day boxes. From the client's label design of 17 November 2026
- * (stockyaa-label-design-spec.md). Pure, shared by the label pages, the
+ * (stockyaa-label-design-spec.md), with the changes of 30 November 2026: a
+ * fixed layout where every section always prints (an empty field prints its
+ * caption and a line to write on, and nothing blocks printing), a blank label
+ * for handwriting, and templates. Pure, shared by the label pages, the
  * settings preview and the tests.
  */
 
 export type LabelPreset = (typeof LABEL_PRESETS)[number];
 export type LayoutPreset = Exclude<LabelPreset, "custom">;
 export type LabelLanguage = (typeof LABEL_LANGUAGES)[number];
+/**
+ * How the label data is laid out: standard (with the time-of-day boxes), text
+ * only (no boxes, more room for directions: creams, drops, when needed) or
+ * blank (the header and pharmacist printed, the rest written by hand). Each
+ * is its own layout in src/components/dispensing-sticker.tsx; the dose logic
+ * does not know about them.
+ */
+export type LabelTemplate = (typeof LABEL_TEMPLATES)[number];
 
 export type PresetSpec = {
   widthMm: number;
@@ -22,7 +33,7 @@ export type PresetSpec = {
   logo: boolean;
   /** Thai name of the drug in brackets on a Thai label. */
   thaiName: boolean;
-  /** Icons in the time-of-day boxes; without them only the used slots show. */
+  /** Icons in the time-of-day boxes; without them the boxes are one line. */
   icons: boolean;
   /** Warnings printed on the sticker. */
   warnings: number;
@@ -96,7 +107,8 @@ const amountText = (low: number, high: number) => {
 /**
  * The boxes for suggested directions, or null when the schedule does not fit
  * them: taken when needed, by interval ("every 6 hours", no times a day), more
- * than 4 times a day, or not a whole number of times. Never forced.
+ * than 4 times a day, or not a whole number of times. Never forced: the
+ * standard label then prints four empty boxes (see slotBoxes).
  * 1 = morning (bedtime or evening when the row says so), 2 = morning and
  * evening, 3 = morning, noon, evening, 4 = all four.
  */
@@ -120,7 +132,29 @@ export function defaultSlots(d: Directions | null): Slots | null {
 }
 
 export const hasSlots = (slots: Slots | null): slots is Slots =>
-  slots !== null && SLOTS.some((s) => slots[s] !== null && slots[s] !== "");
+  slots !== null && SLOTS.some((s) => !!slots[s]?.trim());
+
+/**
+ * One printed time-of-day box: "used" with the amount, "off" (the schedule
+ * is known and this time is not used: prints "–") or "empty" (no schedule:
+ * an empty box to write in).
+ */
+export type SlotBox = { slot: Slot; state: "used" | "off" | "empty"; amount: string | null };
+
+/**
+ * The boxes a template prints: all four on the standard and blank labels,
+ * always; none on text only. Without schedule data (when needed, every N
+ * hours, weekly, nothing suggested) the four are empty.
+ */
+export function slotBoxes(template: LabelTemplate, slots: Slots | null): SlotBox[] {
+  if (template === "textOnly") return [];
+  const known = template === "standard" && hasSlots(slots);
+  return SLOTS.map((slot) => {
+    if (!known) return { slot, state: "empty", amount: null };
+    const amount = slots[slot]?.trim() || null;
+    return amount ? { slot, state: "used", amount } : { slot, state: "off", amount: null };
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Content and the legal checks
@@ -154,7 +188,11 @@ export type LabelContent = {
   pharmacistLicense: string;
 };
 
-/** The ten required items (clause 16), as the fields that hold them. */
+/**
+ * The ten required items (clause 16), as the fields that hold them. One that
+ * is empty prints as its caption and a line to write on, and the pharmacist is
+ * told on screen; printing is never blocked.
+ */
 export const REQUIRED_ITEMS = [
   "pharmacyName",
   "pharmacyAddress",
@@ -170,12 +208,33 @@ export const REQUIRED_ITEMS = [
 ] as const;
 export type RequiredItem = (typeof REQUIRED_ITEMS)[number];
 
-/** Required items that are empty: printing is blocked until they are filled. */
-export function missingItems(c: LabelContent): RequiredItem[] {
+/** Required items that are empty: they print blank, to be written by hand. */
+export function blankItems(c: LabelContent): RequiredItem[] {
   return REQUIRED_ITEMS.filter((item) => {
     if (item === "strength" && c.noStrength) return false;
     return !String(c[item] ?? "").trim();
   });
+}
+
+/**
+ * The blank label's content: the pharmacy header, the date (when printed from
+ * a sale) and the pharmacist stay; patient, medicine, quantity, use,
+ * directions, warnings and the boxes are left to be written by hand.
+ */
+export function blankLabelContent(c: LabelContent): LabelContent {
+  return {
+    ...c,
+    patientName: "",
+    drugName: "",
+    strength: "",
+    noStrength: false,
+    thaiName: null,
+    quantity: "",
+    indication: "",
+    directions: "",
+    slots: null,
+    warnings: [],
+  };
 }
 
 /**
@@ -215,6 +274,20 @@ export type StickerWords = {
   usedFor: string;
   licensePrefix: string;
   signature: string;
+  /** Captions printed before the line of an empty field. */
+  fields: {
+    pharmacy: string;
+    address: string;
+    phone: string;
+    patient: string;
+    date: string;
+    drug: string;
+    drugName: string;
+    strength: string;
+    directions: string;
+    warnings: string;
+    pharmacist: string;
+  };
 };
 
 /** The sticker's words from a translator for the label's language. */
@@ -230,9 +303,29 @@ export function stickerWords(t: Translate): StickerWords {
     usedFor: t("drugLabel.stickerUsedFor"),
     licensePrefix: t("drugLabel.licensePrefix"),
     signature: t("drugLabel.signature"),
+    fields: {
+      pharmacy: t("drugLabel.fieldPharmacy"),
+      address: t("drugLabel.fieldAddress"),
+      phone: t("drugLabel.fieldPhone"),
+      patient: t("drugLabel.captionPatient"),
+      date: t("drugLabel.captionDate"),
+      drug: t("drugLabel.fieldDrug"),
+      drugName: t("drugLabel.fieldDrugName"),
+      strength: t("drugLabel.fieldStrength"),
+      directions: t("drugLabel.fieldDirections"),
+      warnings: t("drugLabel.fieldWarnings"),
+      pharmacist: t("drugLabel.captionPharmacist"),
+    },
   };
 }
 
 /** "ภ.12345", "ภ 12345" or "Lic. 12345" -> "12345": the label adds its own prefix. */
 export const licenseNumber = (value: string | null | undefined) =>
   (value ?? "").trim().replace(/^(ภ\.?|lic\.?)\s*/i, "");
+
+/** The name of each template in the dropdowns (settings and each label). */
+export const LABEL_TEMPLATE_KEYS: Record<LabelTemplate, MessageKey> = {
+  standard: "dispensing.templateStandard",
+  textOnly: "dispensing.templateTextOnly",
+  blank: "dispensing.templateBlank",
+};

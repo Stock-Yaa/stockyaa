@@ -1,21 +1,23 @@
 "use client";
 
-import { ImageUp, Printer, Trash2 } from "lucide-react";
+import { ImageUp, PenLine, Printer, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { DispensingSticker, MeasureSticker, Rotated, STICKER_CSS, useStickerFit } from "@/components/dispensing-sticker";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { useFormAction } from "@/components/ui/use-form-action";
-import { LABEL_PRESETS } from "@/db/schema";
+import { LABEL_PRESETS, LABEL_TEMPLATES } from "@/db/schema";
 import { useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
 import {
+  LABEL_TEMPLATE_KEYS,
   MAX_LABEL_MM,
   MIN_LABEL_MM,
   labelSize,
   type LabelContent,
   type LabelPreset,
+  type LabelTemplate,
   type StickerWords,
 } from "@/lib/label-layout";
 import { updateLabelSettings } from "./actions";
@@ -73,6 +75,7 @@ export function LabelSettingsForm({
     labelHeightMm: number | null;
     labelRotate: boolean;
     labelLogo: string | null;
+    labelTemplate: LabelTemplate;
   };
   /** A sample label with the pharmacy's own name, address and phone. */
   sample: Omit<LabelContent, "logo">;
@@ -83,6 +86,7 @@ export function LabelSettingsForm({
   const [width, setWidth] = useState(String(settings.labelWidthMm ?? ""));
   const [height, setHeight] = useState(String(settings.labelHeightMm ?? ""));
   const [rotate, setRotate] = useState(settings.labelRotate);
+  const [template, setTemplate] = useState<LabelTemplate>(settings.labelTemplate);
   const [logo, setLogo] = useState(settings.labelLogo ?? "");
   const [logoError, setLogoError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -160,6 +164,25 @@ export function LabelSettingsForm({
             </Field>
           </div>
         )}
+        <Field
+          label={t("settings.labelTemplate")}
+          htmlFor="label-template"
+          error={errors.labelTemplate}
+          hint={t("settings.labelTemplateHint")}
+        >
+          <Select
+            id="label-template"
+            name="labelTemplate"
+            value={template}
+            onChange={(e) => setTemplate(e.target.value as LabelTemplate)}
+          >
+            {LABEL_TEMPLATES.map((key) => (
+              <option key={key} value={key}>
+                {t(LABEL_TEMPLATE_KEYS[key])}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -210,6 +233,15 @@ export function LabelSettingsForm({
             <Printer />
             {t("settings.labelTestPrint")}
           </Link>
+          <Link
+            href="/settings/label-blank"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClass({ variant: "outline" })}
+          >
+            <PenLine />
+            {t("dispensing.printBlank")}
+          </Link>
         </div>
         <p className="text-xs text-muted-foreground">{t("settings.labelTestPrintHint")}</p>
       </div>
@@ -219,10 +251,16 @@ export function LabelSettingsForm({
           {t("settings.labelPreview", { width: size.widthMm, height: size.heightMm })}
         </p>
         <Rotated size={size}>
-          <DispensingSticker content={content} size={{ ...size, rotate: false }} words={words} level={fit?.level ?? 0} />
+          <DispensingSticker
+            content={content}
+            size={{ ...size, rotate: false }}
+            words={words}
+            template={template}
+            level={fit?.level ?? 0}
+          />
         </Rotated>
         {fit?.overflow && <p className="text-xs text-destructive">{t("dispensing.doesNotFit")}</p>}
-        <MeasureSticker content={content} size={size} words={words} onMeasure={onMeasure} />
+        <MeasureSticker content={content} size={size} words={words} template={template} onMeasure={onMeasure} />
       </div>
     </form>
   );

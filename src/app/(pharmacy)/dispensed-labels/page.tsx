@@ -95,29 +95,45 @@ export default async function DispensedLabelsPage({
                 return (
                   <TR key={label.id}>
                     <TD className="whitespace-nowrap">{f.dateTime(label.createdAt)}</TD>
-                    <TD className="font-medium">{label.patientName}</TD>
+                    <TD className="font-medium">{label.patientName || "—"}</TD>
                     <TD>
-                      <details>
-                        <summary className="cursor-pointer">
-                          {printed.drugName} {printed.strength}
-                          <Badge tone="muted" className="ml-2 uppercase">
-                            {label.language}
-                          </Badge>
-                        </summary>
-                        <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
-                          <p>
-                            {t("dispensing.quantity")}: {printed.quantity}
-                          </p>
-                          <p className="whitespace-pre-line">{printed.directions}</p>
-                          {[...(printed.warnings ?? []), ...(printed.secondSticker ?? [])].map((w, i) => (
-                            <p key={i}>⚠ {w}</p>
-                          ))}
-                        </div>
-                      </details>
+                      {label.template === "blank" ? (
+                        <>
+                          {t("dispensing.recordsBlank")}
+                          {label.copies > 1 && (
+                            <span className="block text-xs text-muted-foreground">
+                              {t("dispensing.recordsCopies", { count: label.copies })}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <details>
+                          <summary className="cursor-pointer">
+                            {printed.drugName} {printed.strength}
+                            <Badge tone="muted" className="ml-2 uppercase">
+                              {label.language}
+                            </Badge>
+                            {label.template === "textOnly" && (
+                              <Badge tone="muted" className="ml-1">
+                                {t("dispensing.recordsTextOnly")}
+                              </Badge>
+                            )}
+                          </summary>
+                          <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+                            <p>
+                              {t("dispensing.quantity")}: {printed.quantity}
+                            </p>
+                            <p className="whitespace-pre-line">{printed.directions}</p>
+                            {[...(printed.warnings ?? []), ...(printed.secondSticker ?? [])].map((w, i) => (
+                              <p key={i}>⚠ {w}</p>
+                            ))}
+                          </div>
+                        </details>
+                      )}
                     </TD>
-                    <TD>{label.indication}</TD>
+                    <TD>{label.indication || "—"}</TD>
                     <TD className="whitespace-nowrap">
-                      {label.pharmacistName}
+                      {label.pharmacistName || "—"}
                       <span className="block text-xs text-muted-foreground">{label.pharmacistLicense}</span>
                     </TD>
                     <TD className="whitespace-nowrap">

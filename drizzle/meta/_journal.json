@@ -141,6 +141,13 @@
       "when": 1794912273347,
       "tag": "0019_fair_plazm",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796055836007,
+      "tag": "0020_careful_demogoblin",
+      "breakpoints": true
     }
   ]
 }

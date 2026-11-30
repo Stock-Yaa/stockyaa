@@ -5,15 +5,15 @@ import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n/client";
 
-/** Opens the print dialog once the page and its font are ready, and on click. */
-export function PrintNow() {
+/** Opens the print dialog on click and, with `auto`, once the page and its font are ready. */
+export function PrintNow({ auto = true }: { auto?: boolean }) {
   const t = useT();
   const printed = useRef(false);
   useEffect(() => {
-    if (printed.current) return;
+    if (!auto || printed.current) return;
     printed.current = true;
     void document.fonts.ready.then(() => window.print());
-  }, []);
+  }, [auto]);
   return (
     <Button variant="outline" onClick={() => window.print()}>
       <Printer />

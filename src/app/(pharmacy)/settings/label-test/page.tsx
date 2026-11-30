@@ -35,6 +35,7 @@ export default async function LabelTestPage() {
           content={sampleLabel(labelT, pharmacy, branch, locale, now())}
           size={{ ...size, rotate: false }}
           words={stickerWords(labelT)}
+          template={pharmacy.labelTemplate}
         />
       </Rotated>
     </>

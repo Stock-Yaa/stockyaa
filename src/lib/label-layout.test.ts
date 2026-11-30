@@ -1,14 +1,17 @@
 // Tests for the label design rules: npm test.
-// Cases from the client's stockyaa-label-design-spec.md (17 November 2026).
+// Cases from the client's stockyaa-label-design-spec.md (17 November 2026)
+// and her changes of 30 November 2026 (fixed layout, blank label, templates).
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Directions } from "./dosing";
 import {
+  blankItems,
+  blankLabelContent,
   defaultSlots,
   labelDate,
   labelSize,
-  missingItems,
   placeWarnings,
+  slotBoxes,
   titleCaseIngredients,
   type LabelContent,
 } from "./label-layout";
@@ -92,25 +95,82 @@ describe("time-of-day boxes", () => {
   });
 });
 
-describe("required items (Thai GPP)", () => {
-  it("a complete label has nothing missing", () => {
-    assert.deepEqual(missingItems(content), []);
+describe("the four boxes on each template", () => {
+  const known = defaultSlots(directions({}));
+  const states = (boxes: ReturnType<typeof slotBoxes>) => boxes.map((b) => `${b.slot}:${b.state}:${b.amount ?? ""}`);
+  it("standard, schedule known: used slots with the amount, unused ones print –", () => {
+    assert.deepEqual(states(slotBoxes("standard", known)), [
+      "morning:used:1",
+      "noon:used:1",
+      "evening:used:1",
+      "bedtime:off:",
+    ]);
   });
-  it("pharmacy address empty: blocked, naming the field", () => {
-    assert.deepEqual(missingItems({ ...content, pharmacyAddress: " " }), ["pharmacyAddress"]);
+  it('"every 6 hours" on standard: four empty boxes (the directions are text)', () => {
+    const every6h = defaultSlots(directions({ timesPerDayMax: null, intervalHoursMin: 6 }));
+    assert.deepEqual(states(slotBoxes("standard", every6h)), [
+      "morning:empty:",
+      "noon:empty:",
+      "evening:empty:",
+      "bedtime:empty:",
+    ]);
   });
-  it("patient name empty: blocked", () => {
-    assert.deepEqual(missingItems({ ...content, patientName: "" }), ["patientName"]);
+  it("when needed or weekly on standard: four empty boxes, never hidden", () => {
+    const whenNeeded = defaultSlots(directions({ asNeeded: true, timesPerDayMax: 4 }));
+    assert.equal(slotBoxes("standard", whenNeeded).length, 4);
+    assert.ok(slotBoxes("standard", whenNeeded).every((b) => b.state === "empty"));
+    assert.ok(slotBoxes("standard", null).every((b) => b.state === "empty"));
   });
-  it("indication not chosen: blocked", () => {
-    assert.deepEqual(missingItems({ ...content, indication: "" }), ["indication"]);
+  it("boxes typed empty by the pharmacist count as no schedule", () => {
+    const typedEmpty = { morning: "", noon: null, evening: " ", bedtime: null };
+    assert.ok(slotBoxes("standard", typedEmpty).every((b) => b.state === "empty"));
   });
-  it("no licence number: blocked", () => {
-    assert.deepEqual(missingItems({ ...content, pharmacistLicense: "" }), ["pharmacistLicense"]);
+  it("text only: no boxes, even with a schedule", () => {
+    assert.deepEqual(slotBoxes("textOnly", known), []);
+  });
+  it("blank: four empty boxes, even with a schedule", () => {
+    assert.ok(slotBoxes("blank", known).every((b) => b.state === "empty"));
+    assert.equal(slotBoxes("blank", known).length, 4);
+  });
+});
+
+describe("blank fields: printed with a line, never blocking (Thai GPP items)", () => {
+  it("a complete label has nothing blank", () => {
+    assert.deepEqual(blankItems(content), []);
+  });
+  it("sale with no patient name and no indication: both reported blank", () => {
+    assert.deepEqual(blankItems({ ...content, patientName: "", indication: "" }), ["patientName", "indication"]);
+  });
+  it("pharmacy address empty: reported blank, naming the field", () => {
+    assert.deepEqual(blankItems({ ...content, pharmacyAddress: " " }), ["pharmacyAddress"]);
+  });
+  it("no pharmacist chosen: name and licence reported blank", () => {
+    assert.deepEqual(blankItems({ ...content, pharmacistName: "", pharmacistLicense: "" }), [
+      "pharmacistName",
+      "pharmacistLicense",
+    ]);
   });
   it("strength empty is fine only for a product with no strength", () => {
-    assert.deepEqual(missingItems({ ...content, strength: "" }), ["strength"]);
-    assert.deepEqual(missingItems({ ...content, strength: "", noStrength: true }), []);
+    assert.deepEqual(blankItems({ ...content, strength: "" }), ["strength"]);
+    assert.deepEqual(blankItems({ ...content, strength: "", noStrength: true }), []);
+  });
+});
+
+describe("blank label content", () => {
+  const full = { ...content, slots: defaultSlots(directions({})), warnings: [{ text: "A", mustPrint: true }] };
+  const blank = blankLabelContent(full);
+  it("keeps the pharmacy header, the date and the pharmacist", () => {
+    for (const key of ["pharmacyName", "pharmacyAddress", "pharmacyPhone", "date", "pharmacistName", "pharmacistLicense"] as const) {
+      assert.equal(blank[key], full[key], key);
+    }
+  });
+  it("leaves patient, medicine, quantity, use, directions, warnings and boxes to write by hand", () => {
+    for (const key of ["patientName", "drugName", "strength", "quantity", "indication", "directions"] as const) {
+      assert.equal(blank[key], "", key);
+    }
+    assert.equal(blank.thaiName, null);
+    assert.equal(blank.slots, null);
+    assert.deepEqual(blank.warnings, []);
   });
 });
 
