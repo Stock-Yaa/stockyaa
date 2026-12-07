@@ -131,10 +131,10 @@ const settings: typeof en = {
   labelSamplePhone: "[เบอร์โทร]",
   labelSamplePatient: "คุณสมชาย ตัวอย่าง",
   labelSampleQuantity: "20 แคปซูล",
+  labelSampleAmount: "1 แคปซูล",
   labelSampleIndication: "ฆ่าเชื้อแบคทีเรีย รักษาคออักเสบ",
   labelSampleDirection: "รับประทานครั้งละ 1 แคปซูล",
   labelSampleDirection2: "วันละ 3 ครั้ง หลังอาหาร",
-  labelSampleWarning: "รับประทานยาติดต่อกันจนหมด",
   labelSampleWarning2: "หากมีผื่น บวม หายใจลำบาก ให้หยุดยาและพบแพทย์",
   labelSamplePharmacist: "ชื่อเภสัชกร",
 };

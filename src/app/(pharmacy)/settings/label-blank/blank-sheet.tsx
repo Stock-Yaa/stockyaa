@@ -5,7 +5,7 @@ import { DispensingSticker, MeasureSticker, Rotated, STICKER_CSS, useStickerFit 
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { useT } from "@/i18n/client";
-import { blankLabelContent, type LabelLanguage, type LabelSize, type StickerWords } from "@/lib/label-layout";
+import { EMPTY_DOSE, blankLabelContent, type LabelLanguage, type LabelSize, type StickerWords } from "@/lib/label-layout";
 import { PrintNow } from "../label-test/print-now";
 
 const MAX_COPIES = 100;
@@ -51,8 +51,10 @@ export function BlankSheet({
     thaiName: null,
     quantity: "",
     indication: "",
+    dose: EMPTY_DOSE,
     directions: "",
     slots: null,
+    checks: [],
     warnings: [],
   });
   const flat = { ...size, rotate: false };

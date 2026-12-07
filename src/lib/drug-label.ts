@@ -1,5 +1,6 @@
 import type { MessageKey, Translate } from "@/i18n/messages";
 import { singularUnit, type LabelSuggestion } from "./dosing";
+import { EMPTY_DOSE, hasSlots, type LabelDose, type Slots } from "./label-layout";
 
 /*
  * The text of a dispensing label from a LabelSuggestion, in the label's
@@ -119,6 +120,19 @@ const ROUTE_VERBS: Record<string, MessageKey> = {
 const pick = (lang: LabelLanguage, en: string | null, th: string | null) =>
   (lang === "th" ? th || en : en || th) || null;
 
+/** The daily maximum and the most days, as printed lines. */
+function limitLines(d: NonNullable<LabelSuggestion["directions"]>, t: Translate): string[] {
+  const limits: string[] = [];
+  // The daily maximum adds nothing when it equals the dose times a day.
+  const byTimes = d.timesPerDayMax ? d.amountHigh * d.timesPerDayMax : null;
+  if (d.maxPerDay !== null && (byTimes === null || d.maxPerDay < byTimes || d.source === "gpu")) {
+    const unit = d.maxPerDayUnit || d.amountUnit;
+    limits.push(t("drugLabel.maxPerDay", { amount: num(d.maxPerDay), unit: unitText(t, unit, d.maxPerDay) }));
+  }
+  if (d.maxDays) limits.push(t("drugLabel.maxDays", { days: num(d.maxDays) }));
+  return limits;
+}
+
 export function buildLabelText(s: LabelSuggestion, t: Translate, lang: LabelLanguage): LabelText {
   const gpu = s.gpu;
   const medicine = [s.product.tradeName, gpu?.strength, gpu?.dosageForm].filter(Boolean).join(" ");
@@ -151,14 +165,7 @@ export function buildLabelText(s: LabelSuggestion, t: Translate, lang: LabelLang
   const timing = d.timing ? TIMING_KEYS[d.timing] : undefined;
   if (timing) directions.push(t(timing));
 
-  const limits: string[] = [];
-  // The daily maximum adds nothing when it equals the dose times a day.
-  const byTimes = d.timesPerDayMax ? d.amountHigh * d.timesPerDayMax : null;
-  if (d.maxPerDay !== null && (byTimes === null || d.maxPerDay < byTimes || d.source === "gpu")) {
-    const unit = d.maxPerDayUnit || d.amountUnit;
-    limits.push(t("drugLabel.maxPerDay", { amount: num(d.maxPerDay), unit: unitText(t, unit, d.maxPerDay) }));
-  }
-  if (d.maxDays) limits.push(t("drugLabel.maxDays", { days: num(d.maxDays) }));
+  const limits = limitLines(d, t);
 
   return {
     medicine,
@@ -168,4 +175,59 @@ export function buildLabelText(s: LabelSuggestion, t: Translate, lang: LabelLang
     note: pick(lang, d.noteEn, d.noteTh),
     warnings,
   };
+}
+
+/** The client's form (6 December 2026): the directions as its fields and tick boxes. */
+export type LabelForm = {
+  dose: LabelDose;
+  /** What the form has no field for: daily and day limits, "at least N hours apart", a timing the slots do not show. */
+  extra: string[];
+};
+
+/**
+ * The suggested directions as the form prints them: "Take [1 tablet] [3] times
+ * a day", Before / After meals, Every [6] hours, When needed. Nothing is lost:
+ * what the form cannot show goes to `extra`, printed with the warnings.
+ */
+export function buildLabelForm(s: LabelSuggestion, t: Translate, slots: Slots | null): LabelForm {
+  const d = s.directions;
+  if (!d) return { dose: EMPTY_DOSE, extra: [] };
+  const extra: string[] = [];
+  const timing = d.timing ?? "";
+  const dose: LabelDose = {
+    amount: amountText(t, d.amountLow, d.amountHigh, d.amountUnit),
+    timesPerDay: d.timesPerDayMax
+      ? d.asNeeded
+        ? t("drugLabel.formAtMost", { count: num(d.timesPerDayMax) })
+        : num(d.timesPerDayMax)
+      : "",
+    beforeMeals: timing === "before food" || timing === "in the morning before food",
+    // Only the dosing row's meal timing ticks these; "with food" is not "after meals".
+    afterMeals: timing === "after food",
+    // "Every N hours" only when it is the schedule (when needed, or no times a day);
+    // with a number of times a day it is a minimum gap, printed in words.
+    everyHours: d.intervalHoursMin && (d.asNeeded || !d.timesPerDayMax) ? num(d.intervalHoursMin) : "",
+    whenNeeded: d.asNeeded,
+  };
+  if (d.intervalHoursMin && !dose.everyHours && d.timesPerDayMax !== 1) {
+    extra.push(t("drugLabel.hoursApart", { hours: num(d.intervalHoursMin) }));
+  }
+  // A timing the boxes and time-of-day fields do not show, in words: "with food",
+  // "with the evening meal", "at the same time each day", or a time of day
+  // when the fields are empty. The warning boxes come from warning codes only.
+  const shown =
+    timing === "" ||
+    timing === "any time" ||
+    timing === "before food" ||
+    timing === "after food" ||
+    (slots !== null &&
+      hasSlots(slots) &&
+      timing !== "at the same time each day" &&
+      timing !== "with food" &&
+      timing !== "with the evening meal");
+  const timingKey = TIMING_KEYS[timing];
+  if (!shown && timingKey) extra.push(t(timingKey));
+
+  extra.push(...limitLines(d, t));
+  return { dose, extra };
 }

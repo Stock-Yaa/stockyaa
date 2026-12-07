@@ -7,13 +7,17 @@ import { products, users } from "@/db/schema";
 import { createTranslator, getMessages, type MessageKey, type Translate } from "@/i18n/messages";
 import { suggestLabel, type NoDirectionsReason, type Patient } from "@/lib/dosing";
 import { loadDrugData, loadDrugInfo } from "@/lib/drug-database";
-import { buildLabelText } from "@/lib/drug-label";
+import { buildLabelForm, buildLabelText } from "@/lib/drug-label";
 import {
+  EMPTY_DOSE,
+  WARNING_CHECK_CODES,
   defaultSlots,
   titleCaseIngredients,
+  type LabelDose,
   type LabelLanguage,
   type LabelWarning,
   type Slots,
+  type WarningCheck,
 } from "@/lib/label-layout";
 
 /*
@@ -36,9 +40,15 @@ export type LabelDraft = {
   thaiName: string | null;
   quantity: string;
   indication: string;
+  /** The form's dose fields (standard template). */
+  dose: LabelDose;
+  /** Free-text directions (text-only template). */
   directions: string;
-  /** Null when the schedule does not fit the boxes (or nothing is suggested). */
+  /** Null when the schedule does not fit the time-of-day fields (or nothing is suggested). */
   slots: Slots | null;
+  /** Ticked boxes of the warnings checklist. */
+  checks: WarningCheck[];
+  /** Printed after "Other": warnings not on the checklist, and limits the form has no field for. */
   warnings: LabelWarning[];
   /** Texts of the database missing in the label's language (blocks printing until fixed). */
   missingText: string[];
@@ -152,8 +162,10 @@ export async function buildLabelDrafts({
         thaiName: null,
         quantity,
         indication: "",
+        dose: EMPTY_DOSE,
         directions: "",
         slots: null,
+        checks: [],
         warnings: [],
         missingText: [],
         status: t("dispensing.notLinked"),
@@ -181,8 +193,19 @@ export async function buildLabelDrafts({
     const missingText: string[] = [];
     const indication = d ? (lang === "th" ? d.indicationTh : d.indicationEn) : null;
     if (d && !indication && (d.indicationEn || d.indicationTh)) missingText.push(t("dispensing.missingIndication"));
-    const warnings: LabelWarning[] = [];
+    const slots = defaultSlots(d);
+    const form = buildLabelForm(s, labelT, slots);
+    const checks = new Set<WarningCheck>();
+    // What the form has no field for is about the dose: printed first, and on a
+    // second sticker if it does not fit.
+    const warnings: LabelWarning[] = form.extra.map((text) => ({ text, mustPrint: true }));
     for (const w of s.warnings) {
+      // A warning on the printed checklist ticks its box, in the form's own words.
+      const check = WARNING_CHECK_CODES[w.code];
+      if (check) {
+        checks.add(check);
+        continue;
+      }
       const textInLang = lang === "th" ? w.textTh : w.textEn;
       if (textInLang) warnings.push({ text: textInLang, mustPrint: w.mustPrint });
       else missingText.push(t("dispensing.missingWarning", { code: w.code }));
@@ -215,8 +238,11 @@ export async function buildLabelDrafts({
       thaiName,
       quantity,
       indication: indication ?? "",
-      directions: directionLines(text, labelT("drugLabel.joiner")).join("\n"),
-      slots: defaultSlots(d),
+      dose: form.dose,
+      // The limits print with the warnings, on every template.
+      directions: directionLines({ ...text, limits: [] }, labelT("drugLabel.joiner")).join("\n"),
+      slots,
+      checks: [...checks],
       warnings,
       missingText,
       status: d

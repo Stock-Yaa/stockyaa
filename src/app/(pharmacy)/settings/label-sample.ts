@@ -28,11 +28,17 @@ export function sampleLabel(
     quantity: t("settings.labelSampleQuantity"),
     indication: t("settings.labelSampleIndication"),
     directions: `${t("settings.labelSampleDirection")}\n${t("settings.labelSampleDirection2")}`,
+    dose: {
+      amount: t("settings.labelSampleAmount"),
+      timesPerDay: "3",
+      beforeMeals: false,
+      afterMeals: true,
+      everyHours: "",
+      whenNeeded: false,
+    },
     slots: { morning: "1", noon: "1", evening: "1", bedtime: null },
-    warnings: [
-      { text: t("settings.labelSampleWarning"), mustPrint: false },
-      { text: t("settings.labelSampleWarning2"), mustPrint: false },
-    ],
+    checks: ["finishCourse"],
+    warnings: [{ text: t("settings.labelSampleWarning2"), mustPrint: false }],
     pharmacistName: t("settings.labelSamplePharmacist"),
     pharmacistLicense: "00000",
   };

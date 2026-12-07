@@ -9,7 +9,8 @@ import type { Directions } from "./dosing";
  * (stockyaa-label-design-spec.md), with the changes of 30 November 2026: a
  * fixed layout where every section always prints (an empty field prints its
  * caption and a line to write on, and nothing blocks printing), a blank label
- * for handwriting, and templates. Pure, shared by the label pages, the
+ * for handwriting, and templates; and the form of 6 December 2026 (dotted
+ * fields, meal and interval tick boxes, a warnings checklist). Pure, shared by the label pages, the
  * settings preview and the tests.
  */
 
@@ -28,22 +29,20 @@ export type LabelTemplate = (typeof LABEL_TEMPLATES)[number];
 export type PresetSpec = {
   widthMm: number;
   heightMm: number;
-  /** Two columns (patient and drug left, directions right) or one. */
-  columns: boolean;
   logo: boolean;
   /** Thai name of the drug in brackets on a Thai label. */
   thaiName: boolean;
-  /** Icons in the time-of-day boxes; without them the boxes are one line. */
+  /** Icons before the time-of-day fields. */
   icons: boolean;
-  /** Warnings printed on the sticker. */
+  /** "Other" warnings printed on the sticker (ticked boxes take no room). */
   warnings: number;
 };
 
 export const PRESET_SPECS: Record<LayoutPreset, PresetSpec> = {
-  standard: { widthMm: 80, heightMm: 50, columns: true, logo: true, thaiName: true, icons: true, warnings: 2 },
-  compact: { widthMm: 70, heightMm: 50, columns: false, logo: false, thaiName: false, icons: false, warnings: 1 },
-  large: { widthMm: 80, heightMm: 80, columns: false, logo: true, thaiName: true, icons: true, warnings: 2 },
-  xl: { widthMm: 100, heightMm: 75, columns: false, logo: true, thaiName: true, icons: true, warnings: 2 },
+  standard: { widthMm: 80, heightMm: 50, logo: true, thaiName: true, icons: true, warnings: 1 },
+  compact: { widthMm: 70, heightMm: 50, logo: false, thaiName: false, icons: false, warnings: 1 },
+  large: { widthMm: 80, heightMm: 80, logo: true, thaiName: true, icons: true, warnings: 3 },
+  xl: { widthMm: 100, heightMm: 75, logo: true, thaiName: true, icons: true, warnings: 3 },
 };
 
 /** The smallest custom sticker. */
@@ -157,6 +156,66 @@ export function slotBoxes(template: LabelTemplate, slots: Slots | null): SlotBox
 }
 
 // ---------------------------------------------------------------------------
+// The form: dose fields and the warnings checklist
+// ---------------------------------------------------------------------------
+
+/**
+ * The directions as the form prints them (client design of 6 December 2026):
+ * "Take [amount] [times] times a day", the meal and interval tick boxes, and
+ * the time-of-day fields (slots).
+ */
+export type LabelDose = {
+  /** Amount per dose with its unit: "1 tablet", "1 เม็ด". */
+  amount: string;
+  /** Times a day: "3", or "at most 4" for a medicine taken when needed. */
+  timesPerDay: string;
+  beforeMeals: boolean;
+  afterMeals: boolean;
+  /** Hours between doses ("6"), ticked "Every … hours" when set. */
+  everyHours: string;
+  whenNeeded: boolean;
+};
+
+export const EMPTY_DOSE: LabelDose = {
+  amount: "",
+  timesPerDay: "",
+  beforeMeals: false,
+  afterMeals: false,
+  everyHours: "",
+  whenNeeded: false,
+};
+
+export const doseFilled = (d: LabelDose) =>
+  !!d.amount.trim() || !!d.timesPerDay.trim() || !!d.everyHours.trim() || d.beforeMeals || d.afterMeals || d.whenNeeded;
+
+/** The printed warnings checklist, in the form's order (two columns, row by row). */
+export const WARNING_CHECKS = [
+  "finishCourse",
+  "withOrAfterFood",
+  "drowsy",
+  "noAlcohol",
+  "drinkWater",
+  "shake",
+  "externalUse",
+] as const;
+export type WarningCheck = (typeof WARNING_CHECKS)[number];
+
+/**
+ * The warning codes of the drug database (Warning labels tab) that tick a box
+ * instead of printing their text. Every other warning prints after "Other".
+ * A box is ticked by its warning code only, never by the dose's meal timing.
+ */
+export const WARNING_CHECK_CODES: Partial<Record<string, WarningCheck>> = {
+  W006: "finishCourse",
+  W003: "withOrAfterFood",
+  W002: "drowsy",
+  W005: "noAlcohol",
+  W027: "drinkWater",
+  W018: "shake",
+  W019: "externalUse",
+};
+
+// ---------------------------------------------------------------------------
 // Content and the legal checks
 // ---------------------------------------------------------------------------
 
@@ -180,9 +239,14 @@ export type LabelContent = {
   thaiName: string | null;
   quantity: string;
   indication: string;
-  /** First line is the main direction (largest type); the rest follow smaller. */
-  directions: string;
+  /** The form's dose fields (standard template). */
+  dose: LabelDose;
   slots: Slots | null;
+  /** Free-text directions, one per line (text-only template). */
+  directions: string;
+  /** Ticked boxes of the warnings checklist. */
+  checks: WarningCheck[];
+  /** Warnings printed after "Other". */
   warnings: LabelWarning[];
   pharmacistName: string;
   pharmacistLicense: string;
@@ -208,10 +272,16 @@ export const REQUIRED_ITEMS = [
 ] as const;
 export type RequiredItem = (typeof REQUIRED_ITEMS)[number];
 
-/** Required items that are empty: they print blank, to be written by hand. */
-export function blankItems(c: LabelContent): RequiredItem[] {
+/**
+ * Required items that are empty: they print blank, to be written by hand. The
+ * directions are the dose fields on the standard label, the text on text only.
+ */
+export function blankItems(c: LabelContent, template: LabelTemplate = "standard"): RequiredItem[] {
   return REQUIRED_ITEMS.filter((item) => {
     if (item === "strength" && c.noStrength) return false;
+    if (item === "directions") {
+      return template === "textOnly" ? !c.directions.trim() : !doseFilled(c.dose) && !hasSlots(c.slots);
+    }
     return !String(c[item] ?? "").trim();
   });
 }
@@ -231,17 +301,19 @@ export function blankLabelContent(c: LabelContent): LabelContent {
     thaiName: null,
     quantity: "",
     indication: "",
-    directions: "",
+    dose: EMPTY_DOSE,
     slots: null,
+    directions: "",
+    checks: [],
     warnings: [],
   };
 }
 
 /**
- * Which warnings go on the sticker and which need a second sticker. Warnings
- * that must be printed come first; the sticker takes up to `limit`; any
- * must-print warning left over goes on a second sticker, the others are not
- * printed (and the pharmacist is told).
+ * Which "Other" warnings go on the sticker and which need a second sticker.
+ * Warnings that must be printed come first; the sticker takes up to `limit`;
+ * any must-print warning left over goes on a second sticker, the others are
+ * not printed (and the pharmacist is told). Ticked boxes take no room.
  */
 export function placeWarnings(warnings: LabelWarning[], limit: number) {
   const ordered = [...warnings.filter((w) => w.mustPrint), ...warnings.filter((w) => !w.mustPrint)];
@@ -267,56 +339,98 @@ export const titleCaseIngredients = (name: string) =>
     .map((part) => (part.trim() === "+" ? part : part.charAt(0).toUpperCase() + part.slice(1)))
     .join("");
 
-/** Words printed on the sticker, in the label's language. */
+/** Words printed on the sticker, in the label's language: the captions of the form. */
 export type StickerWords = {
-  slots: Record<Slot, string>;
+  pharmacy: string;
+  address: string;
+  phone: string;
+  name: string;
+  date: string;
+  medicine: string;
   quantity: string;
   usedFor: string;
+  /** "Take" / "วิธีใช้ ครั้งละ", then the amount. */
+  take: string;
+  /** "" / "วันละ", before the times a day. */
+  timesBefore: string;
+  /** "times a day" / "ครั้ง", after them. */
+  timesAfter: string;
+  beforeMeals: string;
+  afterMeals: string;
+  /** "Every" … "hours". */
+  every: string;
+  hours: string;
+  whenNeeded: string;
+  slots: Record<Slot, string>;
+  directions: string;
+  warnings: string;
+  checks: Record<WarningCheck, string>;
+  other: string;
+  pharmacist: string;
   licensePrefix: string;
   signature: string;
-  /** Captions printed before the line of an empty field. */
-  fields: {
-    pharmacy: string;
-    address: string;
-    phone: string;
-    patient: string;
-    date: string;
-    drug: string;
-    drugName: string;
-    strength: string;
-    directions: string;
-    warnings: string;
-    pharmacist: string;
-  };
 };
 
 /** The sticker's words from a translator for the label's language. */
 export function stickerWords(t: Translate): StickerWords {
   return {
+    pharmacy: t("drugLabel.fieldPharmacy"),
+    address: t("drugLabel.fieldAddress"),
+    phone: t("drugLabel.fieldPhone"),
+    name: t("drugLabel.formName"),
+    date: t("drugLabel.formDate"),
+    medicine: t("drugLabel.formMedicine"),
+    quantity: t("drugLabel.formQuantity"),
+    usedFor: t("drugLabel.formUsedFor"),
+    take: t("drugLabel.formTake"),
+    timesBefore: t("drugLabel.formTimesBefore"),
+    timesAfter: t("drugLabel.formTimesAfter"),
+    beforeMeals: t("drugLabel.formBeforeMeals"),
+    afterMeals: t("drugLabel.formAfterMeals"),
+    every: t("drugLabel.formEvery"),
+    hours: t("drugLabel.formHours"),
+    whenNeeded: t("drugLabel.formWhenNeeded"),
     slots: {
       morning: t("drugLabel.slotMorning"),
       noon: t("drugLabel.slotNoon"),
       evening: t("drugLabel.slotEvening"),
       bedtime: t("drugLabel.slotBedtime"),
     },
-    quantity: t("drugLabel.stickerQuantity"),
-    usedFor: t("drugLabel.stickerUsedFor"),
+    directions: t("drugLabel.fieldDirections"),
+    warnings: t("drugLabel.formWarnings"),
+    checks: {
+      finishCourse: t("drugLabel.checkFinishCourse"),
+      withOrAfterFood: t("drugLabel.checkWithOrAfterFood"),
+      drowsy: t("drugLabel.checkDrowsy"),
+      noAlcohol: t("drugLabel.checkNoAlcohol"),
+      drinkWater: t("drugLabel.checkDrinkWater"),
+      shake: t("drugLabel.checkShake"),
+      externalUse: t("drugLabel.checkExternalUse"),
+    },
+    other: t("drugLabel.checkOther"),
+    pharmacist: t("drugLabel.captionPharmacist"),
     licensePrefix: t("drugLabel.licensePrefix"),
     signature: t("drugLabel.signature"),
-    fields: {
-      pharmacy: t("drugLabel.fieldPharmacy"),
-      address: t("drugLabel.fieldAddress"),
-      phone: t("drugLabel.fieldPhone"),
-      patient: t("drugLabel.captionPatient"),
-      date: t("drugLabel.captionDate"),
-      drug: t("drugLabel.fieldDrug"),
-      drugName: t("drugLabel.fieldDrugName"),
-      strength: t("drugLabel.fieldStrength"),
-      directions: t("drugLabel.fieldDirections"),
-      warnings: t("drugLabel.fieldWarnings"),
-      pharmacist: t("drugLabel.captionPharmacist"),
-    },
   };
+}
+
+/**
+ * The directions as one line, for the printed-labels record: "Take 1 tablet,
+ * 3 times a day, After meals, Morning 1, Noon 1, Evening 1".
+ */
+export function doseSummary(c: LabelContent, w: StickerWords): string {
+  const parts: string[] = [];
+  if (c.dose.amount.trim()) parts.push(`${w.take} ${c.dose.amount.trim()}`);
+  if (c.dose.timesPerDay.trim()) parts.push(`${w.timesBefore} ${c.dose.timesPerDay.trim()} ${w.timesAfter}`.trim());
+  if (c.dose.beforeMeals) parts.push(w.beforeMeals);
+  if (c.dose.afterMeals) parts.push(w.afterMeals);
+  if (c.dose.everyHours.trim()) parts.push(`${w.every} ${c.dose.everyHours.trim()} ${w.hours}`);
+  if (c.dose.whenNeeded) parts.push(w.whenNeeded);
+  for (const slot of SLOTS) {
+    const amount = c.slots?.[slot]?.trim();
+    if (amount) parts.push(`${w.slots[slot]} ${amount}`);
+  }
+  return parts.join(", ");
 }
 
 /** "ภ.12345", "ภ 12345" or "Lic. 12345" -> "12345": the label adds its own prefix. */

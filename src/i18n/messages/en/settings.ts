@@ -129,10 +129,10 @@ const settings = {
   labelSamplePhone: "[Phone]",
   labelSamplePatient: "Mr John Sample",
   labelSampleQuantity: "20 capsules",
+  labelSampleAmount: "1 capsule",
   labelSampleIndication: "bacterial throat infection",
   labelSampleDirection: "Take 1 capsule",
   labelSampleDirection2: "3 times a day, after meals",
-  labelSampleWarning: "Finish the full course",
   labelSampleWarning2: "Stop and see a doctor if you get a rash, swelling or trouble breathing",
   labelSamplePharmacist: "Pharmacist name",
 };

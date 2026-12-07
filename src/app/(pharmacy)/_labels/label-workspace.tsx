@@ -21,13 +21,17 @@ import { LABEL_TEMPLATES } from "@/db/schema";
 import { useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
 import {
+  EMPTY_DOSE,
   LABEL_TEMPLATE_KEYS,
   PRESET_SPECS,
   SLOTS,
+  WARNING_CHECKS,
   blankItems,
   blankLabelContent,
+  doseSummary,
   hasSlots,
   placeWarnings,
+  type LabelDose,
   type LabelContent,
   type LabelLanguage,
   type LabelSize,
@@ -36,6 +40,7 @@ import {
   type RequiredItem,
   type Slots,
   type StickerWords,
+  type WarningCheck,
 } from "@/lib/label-layout";
 import { cn } from "@/lib/utils";
 import { recordPrintedLabels, type PrintedLabelsPayload } from "./actions";
@@ -63,8 +68,11 @@ type EditState = {
   noStrength: boolean;
   quantity: string;
   indication: string;
+  dose: LabelDose;
   directions: string;
   slots: Slots | null;
+  checks: WarningCheck[];
+  /** Warnings printed after "Other". */
   warnings: LabelWarning[];
   /** The pharmacist edited the warnings: texts missing in this language are their call now. */
   warningsEdited: boolean;
@@ -138,8 +146,10 @@ export function LabelWorkspace({
           noStrength: d.noStrength,
           quantity: d.quantity,
           indication: d.indication,
+          dose: d.dose,
           directions: d.directions,
           slots: d.slots,
+          checks: d.checks,
           warnings: d.warnings,
           warningsEdited: false,
         },
@@ -191,8 +201,10 @@ export function LabelWorkspace({
       thaiName: draft.thaiName,
       quantity: edit.quantity,
       indication: edit.indication,
+      dose: edit.dose,
       directions: edit.directions,
       slots: hasSlots(edit.slots) ? edit.slots : null,
+      checks: edit.checks,
       warnings: placed.onLabel,
     };
     const blank = edit.template === "blank";
@@ -220,7 +232,7 @@ export function LabelWorkspace({
     }
     if (fit && fit.level >= 1 && spec.logo && content.logo) notices.push(t("dispensing.logoDropped"));
     // The blank label is meant to be written on: only the printed parts are reported.
-    const blanks = blankItems(content)
+    const blanks = blankItems(content, edit.template)
       .filter((item) => !blank || BLANK_PRINTED.includes(item))
       .map((item) => t(BLANK_KEYS[item]));
     return { draft, edit, content, fit, secondSticker, blanks, notices };
@@ -238,8 +250,10 @@ export function LabelWorkspace({
     thaiName: null,
     quantity: "",
     indication: "",
+    dose: EMPTY_DOSE,
     directions: "",
     slots: null,
+    checks: [],
     warnings: [],
   });
   const blankFit = fitFrom(fits[BLANK_KEY]);
@@ -279,9 +293,15 @@ export function LabelWorkspace({
           strength: w.content.noStrength ? "" : w.content.strength,
           quantity: w.content.quantity,
           indication: w.content.indication,
-          directions: w.content.directions,
+          // The directions as printed: the form's fields in words, or the text.
+          directions: w.edit.template === "textOnly" ? w.content.directions : doseSummary(w.content, words),
+          dose: w.edit.template === "textOnly" ? null : w.content.dose,
           slots: w.edit.template === "textOnly" ? null : w.content.slots,
-          warnings: (w.fit && w.fit.level >= 3 ? w.content.warnings.slice(0, 1) : w.content.warnings).map((x) => x.text),
+          checks: w.content.checks,
+          warnings: [
+            ...w.content.checks.map((c) => words.checks[c]),
+            ...(w.fit && w.fit.level >= 3 ? w.content.warnings.slice(0, 1) : w.content.warnings).map((x) => x.text),
+          ],
           secondSticker: w.secondSticker.map((x) => x.text),
           thai: w.edit.template === "blank" ? null : (w.draft.thai ?? null),
         })),
@@ -306,7 +326,9 @@ export function LabelWorkspace({
             quantity: "",
             indication: "",
             directions: "",
+            dose: null,
             slots: null,
+            checks: [],
             warnings: [],
             secondSticker: [],
             thai: null,
@@ -562,17 +584,62 @@ function LabelCard({
               <Field label={t("dispensing.indication")} htmlFor={id("i")}>
                 <Input id={id("i")} value={edit.indication} onChange={(e) => update({ indication: e.target.value })} />
               </Field>
-              <Field label={t("dispensing.directions")} htmlFor={id("d")} hint={t("dispensing.directionsHintMain")}>
-                <Textarea
-                  id={id("d")}
-                  rows={3}
-                  value={edit.directions}
-                  onChange={(e) => update({ directions: e.target.value })}
-                />
-              </Field>
-              {edit.template === "standard" && (
-                <fieldset className="grid gap-2">
-                  <legend className="mb-2 text-sm font-medium">{t("dispensing.slotsTitle")}</legend>
+              {edit.template === "textOnly" ? (
+                <Field label={t("dispensing.directions")} htmlFor={id("d")} hint={t("dispensing.directionsHint")}>
+                  <Textarea
+                    id={id("d")}
+                    rows={3}
+                    value={edit.directions}
+                    onChange={(e) => update({ directions: e.target.value })}
+                  />
+                </Field>
+              ) : (
+                <fieldset className="grid gap-3">
+                  <legend className="mb-1 text-sm font-medium">{t("dispensing.directions")}</legend>
+                  <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
+                    <Field label={t("dispensing.doseAmount")} htmlFor={id("a")}>
+                      <Input
+                        id={id("a")}
+                        value={edit.dose.amount}
+                        onChange={(e) => update({ dose: { ...edit.dose, amount: e.target.value } })}
+                      />
+                    </Field>
+                    <Field label={t("dispensing.doseTimes")} htmlFor={id("n")}>
+                      <Input
+                        id={id("n")}
+                        value={edit.dose.timesPerDay}
+                        onChange={(e) => update({ dose: { ...edit.dose, timesPerDay: e.target.value } })}
+                      />
+                    </Field>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                    <CheckBox
+                      checked={edit.dose.beforeMeals}
+                      onChange={(v) => update({ dose: { ...edit.dose, beforeMeals: v } })}
+                      label={t("dispensing.beforeMeals")}
+                    />
+                    <CheckBox
+                      checked={edit.dose.afterMeals}
+                      onChange={(v) => update({ dose: { ...edit.dose, afterMeals: v } })}
+                      label={t("dispensing.afterMeals")}
+                    />
+                    <label className="flex items-center gap-2" htmlFor={id("h")}>
+                      {t("dispensing.everyHoursBefore")}
+                      <Input
+                        id={id("h")}
+                        className="h-8 w-16"
+                        inputMode="decimal"
+                        value={edit.dose.everyHours}
+                        onChange={(e) => update({ dose: { ...edit.dose, everyHours: e.target.value } })}
+                      />
+                      {t("dispensing.everyHoursAfter")}
+                    </label>
+                    <CheckBox
+                      checked={edit.dose.whenNeeded}
+                      onChange={(v) => update({ dose: { ...edit.dose, whenNeeded: v } })}
+                      label={t("dispensing.whenNeeded")}
+                    />
+                  </div>
                   <div className="grid grid-cols-4 gap-2">
                     {SLOTS.map((slot) => (
                       <Field key={slot} label={t(SLOT_KEYS[slot])} htmlFor={id(slot)}>
@@ -590,22 +657,37 @@ function LabelCard({
                   <p className="text-xs text-muted-foreground">{t("dispensing.slotsHint")}</p>
                 </fieldset>
               )}
-              <Field label={t("dispensing.warnings")} htmlFor={id("w")} hint={t("dispensing.warningsHint")}>
-                <Textarea
-                  id={id("w")}
-                  rows={2}
-                  value={edit.warnings.map((w) => w.text).join("\n")}
-                  onChange={(e) =>
-                    update({
-                      warningsEdited: true,
-                      warnings: e.target.value
-                        .split("\n")
-                        .map((text, i) => ({ text, mustPrint: edit.warnings[i]?.mustPrint ?? false }))
-                        .filter((w, i, all) => w.text.trim() !== "" || i === all.length - 1),
-                    })
-                  }
-                />
-              </Field>
+              <fieldset className="grid gap-2">
+                <legend className="mb-1 text-sm font-medium">{t("dispensing.warnings")}</legend>
+                <div className="grid gap-x-5 gap-y-2 text-sm sm:grid-cols-2">
+                  {WARNING_CHECKS.map((check) => (
+                    <CheckBox
+                      key={check}
+                      checked={edit.checks.includes(check)}
+                      onChange={(v) =>
+                        update({ checks: v ? [...edit.checks, check] : edit.checks.filter((c) => c !== check) })
+                      }
+                      label={words.checks[check]}
+                    />
+                  ))}
+                </div>
+                <Field label={words.other} htmlFor={id("w")} hint={t("dispensing.warningsHint")}>
+                  <Textarea
+                    id={id("w")}
+                    rows={2}
+                    value={edit.warnings.map((w) => w.text).join("\n")}
+                    onChange={(e) =>
+                      update({
+                        warningsEdited: true,
+                        warnings: e.target.value
+                          .split("\n")
+                          .map((text, i) => ({ text, mustPrint: edit.warnings[i]?.mustPrint ?? false }))
+                          .filter((w, i, all) => w.text.trim() !== "" || i === all.length - 1),
+                      })
+                    }
+                  />
+                </Field>
+              </fieldset>
             </>
           )}
           {draft.info && (
@@ -631,5 +713,19 @@ function LabelCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function CheckBox({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
+  return (
+    <label className="flex items-center gap-2">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="size-4 accent-primary"
+      />
+      {label}
+    </label>
   );
 }

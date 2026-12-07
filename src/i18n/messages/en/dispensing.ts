@@ -69,7 +69,7 @@ const dispensing = {
   slotNoon: "Noon",
   slotEvening: "Evening",
   slotBedtime: "Bedtime",
-  slotsHint: "How many to take at each time. Leave all four empty to print four empty boxes to write in (when needed, every N hours, weekly). Once one is filled, the others print “–”.",
+  slotsHint: "How many at each time of day. Leave all four empty to print them blank (when needed, every N hours, weekly). Once one is filled, the others print “–”.",
   warningNotPrinted: "Not printed (no room): {text}",
   logoDropped: "The logo is left out to make room.",
   thaiNameDropped: "The Thai name in brackets is left out to make room.",
@@ -79,8 +79,7 @@ const dispensing = {
   sizeHintPreset: "Stickers of {width} × {height} mm, one per page (Settings). In the print dialog, pick that paper size and no margins.",
   strength: "Strength",
   noStrength: "No strength (the product has none)",
-  directionsHintMain: "The first line prints largest. Each line prints on its own line.",
-  warningsHint: "One warning per line. Warnings marked must print in the drug database go on a second sticker if they do not fit.",
+  warningsHint: "One per line, printed after “Other”. Warnings that must be printed go on a second sticker if they do not fit.",
 
   // Fixed layout, blank label and templates (30 November 2026)
   pharmacistBlank: "None: write by hand",
@@ -96,10 +95,9 @@ const dispensing = {
   blankPharmacist: "Pharmacist blank: write by hand, or choose the pharmacist above.",
   blankLicense: "Licence number blank: write by hand, or add it in Users.",
   blanksHint: "Some labels have blank fields. They print with a line to write on by hand.",
-  slotsTitle: "Time-of-day boxes",
   template: "Label template",
-  templateStandard: "Standard (time-of-day boxes)",
-  templateTextOnly: "Text only (more room for directions)",
+  templateStandard: "Standard (form with tick boxes)",
+  templateTextOnly: "Text only (directions as text)",
   templateBlank: "Blank (write by hand)",
   blankTemplateNotice: "This label prints blank: the pharmacy, the pharmacist and the date are printed, everything else is written by hand.",
   printBlank: "Print blank label",
@@ -107,6 +105,15 @@ const dispensing = {
   recordsBlank: "Blank label (written by hand)",
   recordsCopies: "{count} copies",
   recordsTextOnly: "Text only",
+
+  // The form of 6 December 2026
+  doseAmount: "Take (amount each time)",
+  doseTimes: "Times a day",
+  beforeMeals: "Before meals",
+  afterMeals: "After meals",
+  everyHoursBefore: "Every",
+  everyHoursAfter: "hours",
+  whenNeeded: "When needed",
 };
 
 export default dispensing;

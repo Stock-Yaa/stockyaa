@@ -3,8 +3,11 @@
 // and her changes of 30 November 2026 (fixed layout, blank label, templates).
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Directions } from "./dosing";
+import { createTranslator, getMessages } from "@/i18n/messages";
+import type { Directions, LabelSuggestion } from "./dosing";
+import { buildLabelForm } from "./drug-label";
 import {
+  EMPTY_DOSE,
   blankItems,
   blankLabelContent,
   defaultSlots,
@@ -54,6 +57,8 @@ const content: LabelContent = {
   thaiName: "อะม็อกซีซิลลิน",
   quantity: "20 แคปซูล",
   indication: "ฆ่าเชื้อแบคทีเรีย",
+  dose: { ...EMPTY_DOSE, amount: "1 แคปซูล", timesPerDay: "3", afterMeals: true },
+  checks: ["finishCourse"],
   directions: "รับประทานครั้งละ 1 แคปซูล\nวันละ 3 ครั้ง หลังอาหาร",
   slots: null,
   warnings: [],
@@ -154,6 +159,13 @@ describe("blank fields: printed with a line, never blocking (Thai GPP items)", (
     assert.deepEqual(blankItems({ ...content, strength: "" }), ["strength"]);
     assert.deepEqual(blankItems({ ...content, strength: "", noStrength: true }), []);
   });
+  it("directions: the form's fields on the standard label, the text on text only", () => {
+    const noDose = { ...content, dose: EMPTY_DOSE, slots: null };
+    assert.deepEqual(blankItems(noDose), ["directions"]);
+    assert.deepEqual(blankItems(noDose, "textOnly"), []);
+    assert.deepEqual(blankItems({ ...content, directions: "" }, "textOnly"), ["directions"]);
+    assert.deepEqual(blankItems({ ...noDose, dose: { ...EMPTY_DOSE, whenNeeded: true } }), []);
+  });
 });
 
 describe("blank label content", () => {
@@ -170,6 +182,8 @@ describe("blank label content", () => {
     }
     assert.equal(blank.thaiName, null);
     assert.equal(blank.slots, null);
+    assert.deepEqual(blank.dose, EMPTY_DOSE);
+    assert.deepEqual(blank.checks, []);
     assert.deepEqual(blank.warnings, []);
   });
 });
@@ -239,5 +253,68 @@ describe("halves in the boxes", () => {
       bedtime: null,
     });
     assert.equal(defaultSlots(directions({ timesPerDayMax: 1, amountLow: 1.5, amountHigh: 1.5 }))?.morning, "1½");
+  });
+});
+
+describe("directions on the form (6 December 2026)", () => {
+  const en = createTranslator(getMessages("en"));
+  const th = createTranslator(getMessages("th"));
+  const form = (patch: Partial<Directions>, t = en) => {
+    const d = directions(patch);
+    return buildLabelForm({ directions: d } as LabelSuggestion, t, defaultSlots(d));
+  };
+  it("amoxicillin 3 times a day after food: amount, times, After meals ticked", () => {
+    const f = form({});
+    assert.deepEqual(f.dose, { ...EMPTY_DOSE, amount: "1 capsule", timesPerDay: "3", afterMeals: true });
+    assert.deepEqual(f.extra, []);
+  });
+  it("in Thai: ครั้งละ 1 แคปซูล วันละ 3 ครั้ง", () => {
+    assert.equal(form({}, th).dose.amount, "1 แคปซูล");
+    assert.equal(form({}, th).dose.timesPerDay, "3");
+  });
+  it("before food ticks Before meals, after food After meals", () => {
+    assert.equal(form({ timing: "before food" }).dose.beforeMeals, true);
+    assert.equal(form({ timing: "after food" }).dose.afterMeals, true);
+  });
+  it("with food ticks nothing: the timing in words (the box comes from W003 only)", () => {
+    const withFood = form({ timing: "with food" });
+    assert.equal(withFood.dose.afterMeals, false);
+    assert.equal(withFood.dose.beforeMeals, false);
+    assert.deepEqual(withFood.extra, ["with food"]);
+    const eveningMeal = form({ timesPerDayMax: 1, timing: "with the evening meal" });
+    assert.equal(eveningMeal.dose.afterMeals, false);
+    assert.deepEqual(eveningMeal.extra, ["with the evening meal"]);
+  });
+  it("when needed, every 6 hours, at most 4 times a day", () => {
+    const f = form({ asNeeded: true, intervalHoursMin: 6, timesPerDayMax: 4, timing: null });
+    assert.deepEqual(f.dose, { ...EMPTY_DOSE, amount: "1 capsule", timesPerDay: "at most 4", everyHours: "6", whenNeeded: true });
+    assert.equal(form({ asNeeded: true, timesPerDayMax: 4, timing: null }, th).dose.timesPerDay, "ไม่เกิน 4");
+  });
+  it("every 6 hours with no times a day: Every 6 hours ticked, no times", () => {
+    const f = form({ timesPerDayMax: null, intervalHoursMin: 6, timing: null });
+    assert.equal(f.dose.everyHours, "6");
+    assert.equal(f.dose.timesPerDay, "");
+  });
+  it("3 times a day at least 4 hours apart: the gap in words, not ticked as Every 4 hours", () => {
+    const f = form({ intervalHoursMin: 4 });
+    assert.equal(f.dose.everyHours, "");
+    assert.deepEqual(f.extra, ["at least 4 hours apart"]);
+  });
+  it("daily and day limits go with the warnings", () => {
+    const f = form({ asNeeded: true, timesPerDayMax: null, maxPerDay: 8, maxPerDayUnit: "tablet", amountUnit: "tablet", maxDays: 3, timing: null });
+    assert.deepEqual(f.extra, ["No more than 8 tablets a day", "If not better after 3 days, see a doctor or pharmacist"]);
+  });
+  it("a time of day the fields cannot show is printed in words", () => {
+    // Once a day at bedtime: the Bedtime field shows it.
+    assert.deepEqual(form({ timesPerDayMax: 1, timing: "at bedtime" }).extra, []);
+    // When needed at bedtime: no fields, so in words.
+    assert.deepEqual(form({ asNeeded: true, timesPerDayMax: null, timing: "at bedtime" }).extra, ["at bedtime"]);
+    assert.deepEqual(form({ timing: "at the same time each day" }).extra, ["at the same time each day"]);
+  });
+  it("nothing suggested: an empty form", () => {
+    assert.deepEqual(buildLabelForm({ directions: null } as unknown as LabelSuggestion, en, null), {
+      dose: EMPTY_DOSE,
+      extra: [],
+    });
   });
 });

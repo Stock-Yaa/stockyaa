@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import {
   PRESET_SPECS,
+  WARNING_CHECKS,
   blankLabelContent,
   slotBoxes,
   type LabelContent,
@@ -17,19 +18,23 @@ import {
 export type { StickerWords };
 
 /*
- * The printed dispensing sticker, from the client's reference design
- * (stockyaa-label-design.html): sizes in mm, type in pt, black on white only,
- * because label printers are thermal and print no grey or colour. The colours
- * here are paper, not theme, so they do not follow dark mode.
+ * The printed dispensing sticker: the client's form of 6 December 2026 (her
+ * 80 × 50 mm examples in Thai and English), black on white only, because
+ * label printers are thermal and print no grey or colour. Sizes in mm, type
+ * in pt. The colours here are paper, not theme, so they do not follow dark
+ * mode.
  *
- * The layout is fixed: every section always prints, and an empty field prints
- * its caption and a line to write on. Each template is its own layout over the
- * same label data (STICKER_TEMPLATES); a new one is added there.
+ * Every field is its caption and a dotted line; a filled label prints its
+ * value on the line and ticks the boxes, a blank one leaves them to be
+ * written by hand. Every section always prints. Each template is its own
+ * layout over the same label data (STICKER_TEMPLATES); a new one is added
+ * there.
  */
 
 /**
  * What may be left out when the content does not fit, in the client's order:
- * 1 logo, 2 + Thai name, 3 + second warning. The legal items never are.
+ * 1 logo, 2 + Thai name, 3 + all "Other" warnings but the first. The legal
+ * items never are.
  */
 export type DropLevel = 0 | 1 | 2 | 3;
 
@@ -47,49 +52,47 @@ const ICON: Record<Slot, React.ReactNode> = {
 
 export const STICKER_CSS = `
 .dl { background: #fff; color: #000; border: 0.2mm solid #000; box-sizing: border-box; overflow: hidden;
-  display: flex; flex-direction: column; line-height: 1.25; }
+  display: flex; flex-direction: column; line-height: 1.18; font-size: var(--f); }
 .dl p { margin: 0; }
-.dl .hd { display: flex; align-items: center; gap: 1.5mm; border-bottom: 0.3mm solid #000; padding-bottom: 0.8mm; }
+.dl .hd { display: flex; align-items: center; gap: 1.5mm; border-bottom: 0.3mm solid #000; padding-bottom: 0.6mm; }
 .dl .logo { flex: none; width: var(--logo); height: var(--logo); display: flex; align-items: center; justify-content: center; }
 .dl .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .dl .hd-text { min-width: 0; flex: 1; }
-.dl .shop { font-size: var(--f-shop); font-weight: 700; }
-.dl .small { font-size: var(--f-small); }
-.dl .name { font-size: var(--f-name); font-weight: 700; }
-.dl .txt { font-size: var(--f-txt); }
-.dl .dir { font-size: var(--f-dir); font-weight: 700; }
-.dl .dir2 { font-size: var(--f-dir2); }
-.dl .body { display: flex; flex-direction: column; gap: var(--gap); padding-top: var(--gap); flex: none; }
-.dl.cols .body { flex-direction: row; gap: 2mm; }
-.dl.cols .who { flex: 0 0 38%; min-width: 0; }
-.dl.cols .how { flex: 1; min-width: 0; }
-.dl.stack .how { border-top: 0.2mm solid #000; padding-top: var(--gap); }
-.dl .who .row { display: flex; justify-content: space-between; gap: 2mm; }
-.dl.cols .who .row { display: block; }
-.dl .grow { flex: 1; min-width: 0; }
-.dl .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.dl .fills { display: flex; gap: 1.5mm; align-items: baseline; }
-.dl .fill { display: flex; flex-wrap: wrap; flex: 1 1 auto; align-items: baseline; column-gap: 1mm; min-width: 0; }
-.dl .fill .cap { font-weight: 400; font-size: var(--f-small); white-space: nowrap; }
-.dl .line { flex: 1; min-width: 8mm; height: 0.8em; border-bottom: 0.2mm solid #000; }
-.dl .slots { display: flex; gap: 1mm; margin-top: 1mm; }
-.dl .slot { flex: 1; min-width: 0; border: 0.3mm solid #000; border-radius: 1mm; text-align: center; padding: 0.4mm 0; }
-.dl .slot.off { border: 0.2mm dashed #000; }
-.dl .slot svg { width: var(--icon); height: var(--icon); display: block; margin: 0 auto; }
-.dl .slot span { display: block; font-size: var(--f-slot); }
-.dl .slot b { display: block; font-size: var(--f-num); font-weight: 700; }
-.dl .slot.inline { display: flex; justify-content: center; align-items: center; gap: 1.2mm; padding: 0.6mm 0; }
-.dl .slot.inline b.empty { min-width: 3mm; }
-.dl .warn { font-size: var(--f-small); padding-top: var(--gap); }
-.dl .ft { margin-top: auto; border-top: 0.3mm solid #000; padding-top: 0.8mm; display: flex; align-items: baseline; gap: 1.5mm; font-size: var(--f-small); }
-.dl.standard { padding: 2mm 2.5mm; --logo: 6mm; --gap: 0.8mm; --icon: 3mm;
-  --f-shop: 8pt; --f-small: 6.5pt; --f-name: 8pt; --f-txt: 7pt; --f-dir: 9.5pt; --f-dir2: 8pt; --f-slot: 6pt; --f-num: 9pt; }
-.dl.compact { padding: 2mm 2.5mm; --logo: 0mm; --gap: 0.8mm; --icon: 0mm;
-  --f-shop: 8pt; --f-small: 6.5pt; --f-name: 8pt; --f-txt: 7pt; --f-dir: 10pt; --f-dir2: 8pt; --f-slot: 7pt; --f-num: 8.5pt; }
-.dl.large { padding: 3mm; --logo: 9mm; --gap: 1.4mm; --icon: 4.5mm;
-  --f-shop: 10pt; --f-small: 7.5pt; --f-name: 10pt; --f-txt: 8.5pt; --f-dir: 13pt; --f-dir2: 10pt; --f-slot: 7.5pt; --f-num: 12pt; }
-.dl.xl { padding: 3mm 3.5mm; --logo: 9mm; --gap: 1.1mm; --icon: 4mm;
-  --f-shop: 10.5pt; --f-small: 8pt; --f-name: 10.5pt; --f-txt: 9pt; --f-dir: 14pt; --f-dir2: 10.5pt; --f-slot: 8pt; --f-num: 11pt; }
+.dl .shop { font-size: var(--f-shop); font-weight: 700; line-height: 1.2; }
+.dl .addr { font-size: var(--f-small); }
+.dl .form { display: flex; flex-direction: column; gap: var(--gap); padding-top: var(--gap); flex: none; }
+.dl .r { display: flex; align-items: baseline; gap: 1.6mm; white-space: nowrap; }
+.dl .r.spread { justify-content: space-between; gap: 0.6mm; }
+.dl .f { display: flex; align-items: baseline; gap: 0.8mm; flex: 1 1 auto; min-width: 0; }
+.dl .f.fix { flex: 0 0 auto; gap: 0.5mm; }
+.dl .v { flex: 1 1 auto; min-width: 5mm; border-bottom: 0.25mm dotted #000; font-weight: 700; font-size: var(--f-val);
+  line-height: 1.1; white-space: normal; padding: 0 0.4mm; overflow-wrap: anywhere; }
+.dl .v:empty::after { content: "\\00a0"; }
+.dl .fix .v { flex: none; width: var(--slot-w); min-width: 0; text-align: center; }
+.dl .cb { flex: none; width: var(--box); height: var(--box); border: 0.25mm solid #000; display: inline-flex;
+  align-items: center; justify-content: center; align-self: center; margin-right: 0.6mm; }
+.dl .cb svg { width: 100%; height: 100%; }
+.dl .tick { display: inline-flex; align-items: center; }
+.dl .slot { display: inline-flex; align-items: baseline; gap: 0.6mm; }
+.dl .slot svg { width: var(--icon); height: var(--icon); align-self: center; }
+.dl .slot .v { flex: none; width: var(--slot-w); text-align: center; }
+.dl .wt { display: flex; align-items: center; gap: 1.2mm; }
+.dl .wt::after { content: ""; flex: 1; border-bottom: 0.25mm solid #000; }
+.dl .checks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.5mm; row-gap: var(--gap-check); font-size: var(--f-check); }
+.dl .checks .tick { align-items: flex-start; }
+.dl .checks .cb { align-self: flex-start; margin-top: 0.15em; }
+.dl .checks .f .v { font-size: var(--f-check); }
+.dl .warn2 p { font-size: var(--f-check); }
+.dl .ft { margin-top: auto; padding-top: 0.6mm; display: flex; align-items: baseline; gap: 2mm; }
+.dl .ft .f:last-child { flex: 0 1 38%; }
+.dl.standard { padding: 1.5mm 2.2mm; --logo: 6mm; --gap: 0.25mm; --gap-check: 0.1mm; --icon: 2.6mm; --box: 2.1mm; --slot-w: 5mm;
+  --f: 6.2pt; --f-val: 6.8pt; --f-shop: 9pt; --f-small: 5.8pt; --f-check: 5.6pt; }
+.dl.compact { padding: 1.5mm 2mm; --logo: 0mm; --gap: 0.25mm; --gap-check: 0.1mm; --icon: 0mm; --box: 1.9mm; --slot-w: 4.5mm;
+  --f: 5.7pt; --f-val: 6.6pt; --f-shop: 8.5pt; --f-small: 5.6pt; --f-check: 5.2pt; }
+.dl.large { padding: 2.6mm 3mm; --logo: 9mm; --gap: 1.3mm; --gap-check: 0.9mm; --icon: 3mm; --box: 2.4mm; --slot-w: 5.5mm;
+  --f: 6.4pt; --f-val: 7.6pt; --f-shop: 10.5pt; --f-small: 6.2pt; --f-check: 6pt; }
+.dl.xl { padding: 2.6mm 3.4mm; --logo: 9mm; --gap: 0.9mm; --gap-check: 0.5mm; --icon: 3.4mm; --box: 2.6mm; --slot-w: 6.5mm;
+  --f: 7.6pt; --f-val: 8.6pt; --f-shop: 11pt; --f-small: 7pt; --f-check: 7pt; }
 @media print { .dl { border: none; } }
 `;
 
@@ -102,14 +105,43 @@ const lines = (text: string) =>
 const filled = (value: string | null | undefined) => !!value?.trim();
 
 /**
- * An empty field as printed: its caption, then a line to write on. In a narrow
- * column the line goes under the caption, the width of the column.
+ * A field of the form: its caption, then the value on a dotted line (empty: to
+ * write by hand). `share` gives it a fixed part of the row; `after` is a
+ * caption after the line ("times a day").
  */
-function Fill({ caption }: { caption?: string }) {
+function Field({
+  caption,
+  value,
+  share,
+  after,
+}: {
+  caption?: string;
+  value?: React.ReactNode;
+  share?: string;
+  after?: string;
+}) {
+  const empty = value === undefined || value === null || (typeof value === "string" && !value.trim());
   return (
-    <span className="fill" data-blank>
+    <span className="f" style={share ? { flex: `0 0 ${share}` } : undefined} data-blank={empty || undefined}>
       {caption && <span className="cap">{caption}</span>}
-      <span className="line" />
+      <span className="v">{empty ? null : value}</span>
+      {after && <span className="cap">{after}</span>}
+    </span>
+  );
+}
+
+/** A tick box, ticked or empty, with its caption. */
+function Tick({ on, children }: { on: boolean; children: React.ReactNode }) {
+  return (
+    <span className="tick" data-check={on ? "on" : "off"}>
+      <span className="cb">
+        {on && (
+          <svg viewBox="0 0 12 12" fill="none" stroke="#000" strokeWidth="2" aria-hidden>
+            <path d="M2.5 6.5l2.5 2.5 4.5-6" />
+          </svg>
+        )}
+      </span>
+      {children}
     </span>
   );
 }
@@ -136,15 +168,21 @@ function Header({ content, spec, words, level }: LayoutProps) {
         </div>
       )}
       <div className="hd-text">
-        <p className="shop">{filled(content.pharmacyName) ? content.pharmacyName : <Fill caption={words.fields.pharmacy} />}</p>
+        {filled(content.pharmacyName) ? (
+          <p className="shop">{content.pharmacyName}</p>
+        ) : (
+          <p className="shop r">
+            <Field caption={words.pharmacy} />
+          </p>
+        )}
         {address && phone ? (
-          <p className="small">
+          <p className="addr">
             {content.pharmacyAddress} · {content.pharmacyPhone}
           </p>
         ) : (
-          <p className="small fills">
-            {address ? <span>{content.pharmacyAddress}</span> : <Fill caption={words.fields.address} />}
-            {phone ? <span>{content.pharmacyPhone}</span> : <Fill caption={words.fields.phone} />}
+          <p className="addr r">
+            {address ? <span>{content.pharmacyAddress}</span> : <Field caption={words.address} />}
+            {phone ? <span>{content.pharmacyPhone}</span> : <Field caption={words.phone} />}
           </p>
         )}
       </div>
@@ -153,194 +191,138 @@ function Header({ content, spec, words, level }: LayoutProps) {
 }
 
 function Footer({ content, words }: LayoutProps) {
-  const name = filled(content.pharmacistName);
-  const license = filled(content.pharmacistLicense);
+  const license = filled(content.pharmacistLicense) ? ` ${words.licensePrefix}${content.pharmacistLicense}` : "";
+  const name = filled(content.pharmacistName) ? `${content.pharmacistName}${license}` : "";
   return (
     <div className="ft">
-      {name && license ? (
-        <span>
-          {content.pharmacistName} {words.licensePrefix}
-          {content.pharmacistLicense} {words.signature}
-        </span>
-      ) : (
-        <>
-          {name ? <span>{content.pharmacistName}</span> : <Fill caption={words.fields.pharmacist} />}
-          {license ? (
-            <span>
-              {words.licensePrefix}
-              {content.pharmacistLicense}
-            </span>
-          ) : (
-            <Fill caption={words.licensePrefix.trim()} />
-          )}
-          <span>{words.signature}</span>
-        </>
-      )}
-      <span className="line" />
+      <Field caption={words.pharmacist} value={name} />
+      <Field caption={words.signature} />
     </div>
   );
 }
 
-function PatientRow({ content, words }: LayoutProps) {
-  return (
-    <div className="row">
-      {filled(content.patientName) ? (
-        <p className="name">{content.patientName}</p>
-      ) : (
-        <p className="name grow">
-          <Fill caption={words.fields.patient} />
-        </p>
-      )}
-      {filled(content.date) ? (
-        <p className="small">{content.date}</p>
-      ) : (
-        <p className="small grow">
-          <Fill caption={words.fields.date} />
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Drug({ content, spec, words, level }: LayoutProps) {
-  const name = filled(content.drugName);
-  const strength = content.noStrength || filled(content.strength);
-  if (!name && !strength) {
-    return (
-      <p className="name">
-        <Fill caption={words.fields.drug} />
-      </p>
-    );
-  }
-  if (!name || !strength) {
-    return (
-      <p className="name fills">
-        {name ? <span>{content.drugName}</span> : <Fill caption={words.fields.drugName} />}
-        {strength ? <span>{content.strength}</span> : <Fill caption={words.fields.strength} />}
-      </p>
-    );
-  }
+/** Name and date, medicine and strength, quantity and what it is used for. */
+function Who({ content, spec, words, level }: LayoutProps) {
   const showThai = spec.thaiName && content.language === "th" && !!content.thaiName && level < 2;
+  const strength = content.noStrength ? "" : content.strength.trim();
+  const medicine = [content.drugName.trim(), strength].filter(Boolean).join(" ");
   return (
-    <p className="name clamp2" data-clamp>
-      {content.drugName} {content.noStrength ? "" : content.strength}
-      {showThai && <span style={{ fontWeight: 400 }}> ({content.thaiName})</span>}
-    </p>
-  );
-}
-
-/** Patient, date, medicine, quantity and what it is used for. */
-function Who(props: LayoutProps) {
-  const { content, words } = props;
-  return (
-    <div className="who">
-      <PatientRow {...props} />
-      <Drug {...props} />
-      <p className="small">
-        {filled(content.quantity) ? `${words.quantity} ${content.quantity}` : <Fill caption={words.quantity} />}
+    <>
+      <p className="r">
+        <Field caption={words.name} value={content.patientName} />
+        <Field caption={words.date} value={content.date} share="34%" />
       </p>
-      {filled(content.indication) ? (
-        <p className="txt clamp2" data-clamp>
-          {words.usedFor} {content.indication}
-        </p>
-      ) : (
-        <p className="txt">
-          <Fill caption={words.usedFor} />
-        </p>
-      )}
-    </div>
+      <p className="r">
+        <Field
+          caption={words.medicine}
+          value={
+            medicine ? (
+              <>
+                {medicine}
+                {showThai && <span style={{ fontWeight: 400 }}> ({content.thaiName})</span>}
+              </>
+            ) : undefined
+          }
+        />
+      </p>
+      <p className="r">
+        <Field caption={words.quantity} value={content.quantity} share="34%" />
+        <Field caption={words.usedFor} value={content.indication} />
+      </p>
+    </>
   );
 }
 
-/** The directions: the first line largest. Empty, a caption and `blankLines` lines to write on. */
-function Directions({ content, words, blankLines }: LayoutProps & { blankLines: number }) {
-  const [main, ...rest] = lines(content.directions);
-  if (!main) {
-    return (
-      <>
-        <p className="txt">
-          <Fill caption={words.fields.directions} />
-        </p>
-        {Array.from({ length: blankLines - 1 }, (_, i) => (
-          <p key={i} className="txt">
-            <Fill />
-          </p>
+/** Take [amount] [times] times a day; meals, interval and when needed; the time-of-day fields. */
+function DoseRows({ content, spec, words, boxes }: LayoutProps & { boxes: SlotBox[] }) {
+  const d = content.dose;
+  return (
+    <>
+      <p className="r">
+        <Field caption={words.take} value={d.amount} />
+        <Field caption={words.timesBefore || undefined} value={d.timesPerDay} share="34%" after={words.timesAfter} />
+      </p>
+      <p className="r spread">
+        <Tick on={d.beforeMeals}>{words.beforeMeals}</Tick>
+        <Tick on={d.afterMeals}>{words.afterMeals}</Tick>
+        <Tick on={filled(d.everyHours)}>
+          <span className="f fix" data-blank={!filled(d.everyHours) || undefined}>
+            <span className="cap">{words.every}</span>
+            <span className="v">{filled(d.everyHours) ? d.everyHours : null}</span>
+            <span className="cap">{words.hours}</span>
+          </span>
+        </Tick>
+        <Tick on={d.whenNeeded}>{words.whenNeeded}</Tick>
+      </p>
+      <p className="r spread">
+        {boxes.map(({ slot, state, amount }) => (
+          <span key={slot} className="slot" data-slot={state}>
+            {spec.icons && (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#000"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                {ICON[slot]}
+              </svg>
+            )}
+            <span>{words.slots[slot]}</span>
+            <span className="v">{state === "used" ? amount : state === "off" ? "–" : null}</span>
+          </span>
         ))}
-      </>
-    );
-  }
+      </p>
+    </>
+  );
+}
+
+/** Free-text directions on dotted lines, at least `min` lines (text-only template). */
+function DirectionLines({ content, words, min }: LayoutProps & { min: number }) {
+  const text = lines(content.directions);
+  const rows = Array.from({ length: Math.max(min, text.length) }, (_, i) => text[i] ?? "");
   return (
     <>
-      <p className="dir">{main}</p>
-      {rest.map((line, i) => (
-        <p key={i} className="dir2">
-          {line}
+      {rows.map((line, i) => (
+        <p key={i} className="r">
+          <Field caption={i === 0 ? words.directions : undefined} value={line} />
         </p>
       ))}
     </>
   );
 }
 
-function SlotBoxes({ boxes, spec, words }: { boxes: SlotBox[]; spec: PresetSpec; words: StickerWords }) {
-  if (boxes.length === 0) return null;
-  return (
-    <div className="slots">
-      {boxes.map(({ slot, state, amount }) => (
-        <div
-          key={slot}
-          className={`slot${state === "off" ? " off" : ""}${spec.icons ? "" : " inline"}`}
-          data-slot={state}
-        >
-          {spec.icons && (
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#000"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-            >
-              {ICON[slot]}
-            </svg>
-          )}
-          <span>{words.slots[slot]}</span>
-          {/* An empty box keeps the number's height, to write in. */}
-          <b className={state === "empty" ? "empty" : undefined}>
-            {state === "used" ? amount : state === "off" ? "–" : " "}
-          </b>
-        </div>
-      ))}
-    </div>
-  );
-}
-
+/** The warnings checklist in two columns, "Other" last with the warnings that are not on the list. */
 function Warnings({ content, words, level }: LayoutProps) {
-  const warnings = level >= 3 ? content.warnings.slice(0, 1) : content.warnings;
-  return (
-    <div className="warn">
-      {warnings.length === 0 ? (
-        <Fill caption={words.fields.warnings} />
-      ) : (
-        warnings.map((w, i) => <p key={i}>⚠ {w.text}</p>)
-      )}
-    </div>
-  );
-}
-
-/** The body shared by the layouts: who and what on one side, how to take it on the other. */
-function Body(props: LayoutProps & { boxes: SlotBox[]; blankDirectionLines: number }) {
+  const others = level >= 3 ? content.warnings.slice(0, 1) : content.warnings;
+  const other = others.map((w) => w.text).join("; ");
   return (
     <>
-      <div className="body">
-        <Who {...props} />
-        <div className="how">
-          <Directions {...props} blankLines={props.blankDirectionLines} />
-          <SlotBoxes boxes={props.boxes} spec={props.spec} words={props.words} />
-        </div>
+      <p className="wt">{words.warnings}</p>
+      <div className="checks">
+        {WARNING_CHECKS.map((check) => (
+          <Tick key={check} on={content.checks.includes(check)}>
+            <span>{words.checks[check]}</span>
+          </Tick>
+        ))}
+        <Tick on={!!other}>
+          <Field caption={words.other} value={other} />
+        </Tick>
       </div>
-      <Warnings {...props} />
     </>
+  );
+}
+
+/** The form between the header and the footer, shared by the layouts. */
+function Form(props: LayoutProps & { directions: "dose" | "text"; boxes: SlotBox[] }) {
+  return (
+    <div className="form">
+      <Who {...props} />
+      {props.directions === "dose" ? <DoseRows {...props} /> : <DirectionLines {...props} min={3} />}
+      <Warnings {...props} />
+    </div>
   );
 }
 
@@ -349,26 +331,27 @@ function Body(props: LayoutProps & { boxes: SlotBox[]; blankDirectionLines: numb
  * and the footer. None of them changes the dose or the directions.
  */
 export const STICKER_TEMPLATES: Record<LabelTemplate, (props: LayoutProps) => React.ReactNode> = {
-  /** The reference design: four time-of-day boxes, always printed. */
-  standard: (props) => <Body {...props} boxes={slotBoxes("standard", props.content.slots)} blankDirectionLines={1} />,
-  /** No boxes, more room for directions: creams, drops, when-needed medicines. */
-  textOnly: (props) => <Body {...props} boxes={slotBoxes("textOnly", props.content.slots)} blankDirectionLines={2} />,
-  /** Written by hand: every field a caption and a line, four empty boxes. */
-  blank: (props) => {
-    const blank = { ...props, content: blankLabelContent(props.content) };
-    return <Body {...blank} boxes={slotBoxes("blank", null)} blankDirectionLines={2} />;
-  },
+  /** The client's form: dose fields, tick boxes and the four time-of-day fields. */
+  standard: (props) => <Form {...props} directions="dose" boxes={slotBoxes("standard", props.content.slots)} />,
+  /** Directions as free text on dotted lines: creams, drops, when-needed medicines. */
+  textOnly: (props) => <Form {...props} directions="text" boxes={[]} />,
+  /** Written by hand: every field a dotted line, no box ticked. */
+  blank: (props) => (
+    <Form {...props} content={blankLabelContent(props.content)} directions="dose" boxes={slotBoxes("blank", null)} />
+  ),
 };
 
 /** The second sticker for must-print warnings that did not fit on the first. */
 function WarningsOnly(props: LayoutProps) {
   return (
-    <div className="body">
-      <div className="who">
-        <PatientRow {...props} />
-        <Drug {...props} />
+    <div className="form">
+      <Who {...props} />
+      <p className="wt">{props.words.warnings}</p>
+      <div className="warn2">
+        {props.content.warnings.map((w, i) => (
+          <p key={i}>⚠ {w.text}</p>
+        ))}
       </div>
-      <Warnings {...props} />
     </div>
   );
 }
@@ -397,7 +380,7 @@ export function DispensingSticker({
   return (
     <div
       ref={labelRef}
-      className={`dl ${size.layout} ${spec.columns && !warningsOnly ? "cols" : "stack"}`}
+      className={`dl ${size.layout}`}
       style={{ width: `${size.widthMm}mm`, height: `${size.heightMm}mm` }}
       data-template={template}
     >
@@ -430,19 +413,13 @@ export function Rotated({ size, children }: { size: LabelSize; children: React.R
 /** True when the label's content runs past its edges or a two-line field is cut. */
 function overflows(label: HTMLElement): boolean {
   if (label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1) return true;
-  const body = label.querySelector<HTMLElement>(".body");
+  const form = label.querySelector<HTMLElement>(".form");
   const footer = label.querySelector<HTMLElement>(".ft");
-  if (body && footer && body.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 0.5) return true;
-  const warn = label.querySelector<HTMLElement>(".warn");
-  if (warn && footer && warn.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 0.5) return true;
-  // A blank field wider than its column runs into the next one.
-  if ([...label.querySelectorAll<HTMLElement>("[data-blank]")].some((el) => el.scrollWidth > el.clientWidth + 1)) return true;
-  // A clamped field reads a few pixels taller than its box even when it fits
-  // (font metrics); a cut-off line adds a whole line height.
-  return [...label.querySelectorAll<HTMLElement>("[data-clamp]")].some((el) => {
-    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 12;
-    return el.scrollHeight > el.clientHeight + lineHeight / 2;
-  });
+  if (form && footer && form.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 0.5) return true;
+  // A row or field wider than its room runs into the next one or past the edge.
+  return [...label.querySelectorAll<HTMLElement>(".r, .f, .tick, .checks")].some(
+    (el) => el.scrollWidth > el.clientWidth + 1,
+  );
 }
 
 export type Fit = { level: DropLevel; overflow: boolean };
@@ -520,7 +497,7 @@ function MeasuredCopy({
       const measure = () => onMeasure(level, overflows(el));
       const observer = new ResizeObserver(measure);
       observer.observe(el);
-      el.querySelectorAll(".body, .warn").forEach((child) => observer.observe(child));
+      el.querySelectorAll(".form").forEach((child) => observer.observe(child));
       void document.fonts?.ready.then(measure);
       measure();
       return () => observer.disconnect();

@@ -8,7 +8,7 @@ import { getT } from "@/i18n/server";
 import type { ActionState } from "@/lib/action";
 import { requirePharmacy } from "@/lib/auth";
 import { branchScope, inScope } from "@/lib/branches";
-import { SLOTS, licenseNumber } from "@/lib/label-layout";
+import { SLOTS, WARNING_CHECKS, licenseNumber } from "@/lib/label-layout";
 
 const text = (max: number) => z.string().trim().max(max);
 
@@ -30,7 +30,19 @@ const labelSchema = z.object({
   quantity: text(100),
   indication: text(500),
   directions: text(2000),
+  /** The form's dose fields (standard and blank labels). */
+  dose: z
+    .object({
+      amount: text(100),
+      timesPerDay: text(50),
+      beforeMeals: z.boolean(),
+      afterMeals: z.boolean(),
+      everyHours: text(20),
+      whenNeeded: z.boolean(),
+    })
+    .nullable(),
   slots: slotsSchema,
+  checks: z.array(z.enum(WARNING_CHECKS)).max(WARNING_CHECKS.length),
   warnings: z.array(text(500)).max(10),
   secondSticker: z.array(text(500)).max(10),
   thai: z.record(z.string(), z.unknown()).nullable(),
@@ -111,7 +123,9 @@ export async function recordPrintedLabels(payload: PrintedLabelsPayload): Promis
         quantity: label.quantity,
         indication: label.indication,
         directions: label.directions,
+        dose: label.dose,
         slots: label.slots,
+        checks: label.checks,
         warnings: label.warnings,
         secondSticker: label.secondSticker,
       },
