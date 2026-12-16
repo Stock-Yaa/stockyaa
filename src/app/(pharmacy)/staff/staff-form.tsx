@@ -30,6 +30,7 @@ export type StaffFormValues = {
   payAmount: number | null;
   rates: { payType: PayType; amount: number; effectiveFrom: string }[];
   inSso: boolean;
+  nationalId: string;
   whtType: WhtType;
   whtValue: number | null;
   bankName: string;
@@ -253,6 +254,21 @@ export function StaffFormButton({
               <input type="checkbox" name="inSso" defaultChecked={values.inSso} className="size-4 accent-primary" />
               {t("staff.inSso")}
             </label>
+            <Field
+              label={t("staff.nationalId")}
+              htmlFor="staff-nationalid"
+              error={errors.nationalId}
+              hint={t("staff.nationalIdHint")}
+            >
+              <Input
+                id="staff-nationalid"
+                name="nationalId"
+                inputMode="numeric"
+                autoComplete="off"
+                defaultValue={values.nationalId}
+                maxLength={20}
+              />
+            </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t("staff.wht")} htmlFor="staff-whttype" error={errors.whtType}>
                 <Select

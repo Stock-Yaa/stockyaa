@@ -381,6 +381,8 @@ export const staffProfiles = pgTable(
     // Usual day off, 0 = Sunday … 6 = Saturday; null = none set.
     weeklyDayOff: integer("weekly_day_off"),
     inSso: boolean("in_sso").notNull().default(true),
+    // 13-digit ID number for the social security file. Personal: admins and that file only.
+    nationalId: text("national_id"),
     whtType: text("wht_type", { enum: WHT_TYPES }).notNull().default("none"),
     // Baht per month (fixed) or percent of gross (percent).
     whtValue: numeric("wht_value", { precision: 12, scale: 2, mode: "number" }),

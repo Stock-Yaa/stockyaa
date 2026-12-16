@@ -148,6 +148,7 @@ const payroll = {
   col_bank: "Bank",
   col_account: "Account number",
   col_net: "Net amount",
+  col_nationalId: "ID number",
   col_wage: "Wage counted",
   col_employee: "Employee contribution",
   col_employer: "Employer contribution",

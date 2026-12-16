@@ -142,6 +142,7 @@ const payroll: typeof en = {
   col_bank: "ธนาคาร",
   col_account: "เลขที่บัญชี",
   col_net: "ยอดโอนสุทธิ",
+  col_nationalId: "เลขประจำตัวประชาชน",
   col_wage: "ค่าจ้างที่ใช้คำนวณ",
   col_employee: "เงินสมทบลูกจ้าง",
   col_employer: "เงินสมทบนายจ้าง",

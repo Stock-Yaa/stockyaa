@@ -19,6 +19,7 @@ import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { writeAudit } from "@/lib/audit";
 import { requirePharmacy } from "@/lib/auth";
+import { isNationalId, normaliseNationalId } from "@/lib/national-id";
 import { hashPin, pinField } from "@/lib/pin";
 import { profileForUser } from "@/lib/time-clock";
 import { round2 } from "@/lib/utils";
@@ -80,6 +81,10 @@ const schema = z
     ),
     payFrom: optionalDate,
     inSso: checkbox,
+    nationalId: z.preprocess(
+      (v) => blankToNull(typeof v === "string" ? normaliseNationalId(v) : v),
+      z.string().refine(isNationalId, "staff.nationalIdInvalid").nullable(),
+    ),
     whtType: z.enum(WHT_TYPES, { error: "common.invalidChoice" }),
     whtValue: z.preprocess(
       toNumber,
@@ -222,6 +227,7 @@ export async function saveStaffProfile(
           positions,
           weeklyDayOff: v.weeklyDayOff,
           inSso: v.inSso,
+          nationalId: v.nationalId,
           whtType: v.whtType,
           whtValue: v.whtType === "none" ? null : round2(v.whtValue ?? 0),
           bankName: v.bankName,

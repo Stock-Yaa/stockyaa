@@ -1,4 +1,6 @@
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
+import { staffProfiles } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
 import { isMonth } from "@/lib/commission";
@@ -13,7 +15,7 @@ import { COLUMNS, sumKinds, taken } from "../columns";
 
 /**
  * Payroll downloads as Excel: `file=bank` (transfer list), `file=sso`
- * (social security: wage counted and contributions) or `file=summary`.
+ * (social security: ID number, wage counted and contributions) or `file=summary`.
  * Managers get their branch's people; a month not yet locked is marked draft.
  */
 export async function GET(request: Request) {
@@ -51,11 +53,25 @@ export async function GET(request: Request) {
     sheetName = t("payroll.sheetBank");
   } else if (file === "sso") {
     const insured = slips.filter((s) => s.totals.ssoEmployee > 0 || s.totals.ssoEmployer > 0);
+    // Read from the profile even for a locked month, so an ID added or corrected later still shows.
+    const idRows = insured.length
+      ? await db
+          .select({ id: staffProfiles.id, nationalId: staffProfiles.nationalId })
+          .from(staffProfiles)
+          .where(
+            and(
+              eq(staffProfiles.pharmacyId, pharmacy.id),
+              inArray(staffProfiles.id, insured.map((s) => s.profileId)),
+            ),
+          )
+      : [];
+    const nationalIds = new Map(idRows.map((r) => [r.id, r.nationalId]));
     const sum = (pick: (s: (typeof insured)[number]) => number) => round2(insured.reduce((total, s) => total + pick(s), 0));
     rows = [
-      [t("payroll.col_name"), t("payroll.col_wage"), t("payroll.col_employee"), t("payroll.col_employer"), t("payroll.col_total")],
+      [t("payroll.col_name"), t("payroll.col_nationalId"), t("payroll.col_wage"), t("payroll.col_employee"), t("payroll.col_employer"), t("payroll.col_total")],
       ...insured.map((s): CsvCell[] => [
         s.name,
+        nationalIds.get(s.profileId) ?? null,
         s.totals.ssoWage,
         s.totals.ssoEmployee,
         s.totals.ssoEmployer,
@@ -63,13 +79,14 @@ export async function GET(request: Request) {
       ]),
       [
         t("payroll.total"),
+        null,
         sum((s) => s.totals.ssoWage),
         sum((s) => s.totals.ssoEmployee),
         sum((s) => s.totals.ssoEmployer),
         sum((s) => s.totals.ssoEmployee + s.totals.ssoEmployer),
       ],
     ];
-    money = [1, 2, 3, 4];
+    money = [2, 3, 4, 5];
     sheetName = t("payroll.sheetSso");
   } else {
     const keys = ["base", "ot", "commission", "other"] as const;

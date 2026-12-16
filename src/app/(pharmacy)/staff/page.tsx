@@ -100,6 +100,7 @@ export default async function StaffPage() {
       payAmount: current?.amount ?? null,
       rates: myRates.map((r) => ({ payType: r.payType, amount: r.amount, effectiveFrom: r.effectiveFrom })),
       inSso: p?.inSso ?? true,
+      nationalId: p?.nationalId ?? "",
       whtType: p?.whtType ?? "none",
       whtValue: p?.whtValue ?? null,
       bankName: p?.bankName ?? "",
