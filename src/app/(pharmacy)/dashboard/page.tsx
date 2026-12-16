@@ -16,6 +16,7 @@ import {
   Pill,
   Receipt,
   Settings,
+  Scale,
   ShoppingCart,
   TrendingUp,
   TriangleAlert,
@@ -41,6 +42,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { switchBranchHref } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
+import { countUnclassified } from "@/lib/legal-class";
 import { addDays, todayInTimezone, zonedDayStart, zonedRange } from "@/lib/dates";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
@@ -403,6 +405,8 @@ export default async function DashboardPage({
     allBranches ? getStockByBranch(db, pharmacy.id, today) : null,
   ]);
 
+  // Products waiting for a legal class: only an admin can set it, so only admins are told.
+  const unclassified = user.role === "admin" ? await countUnclassified(db, pharmacy.id) : 0;
   const branchNames = new Map(branches.map((b) => [b.id, b.name]));
   const todayChange = change(todaySales.revenue, yesterdaySoFar.revenue);
   const monthChange = change(monthSales.revenue, lastMonthSoFar.revenue);
@@ -509,6 +513,21 @@ export default async function DashboardPage({
             className={buttonClass({ variant: "outline" })}
           >
             {t("dashboard.attentionAction")}
+          </Link>
+        </div>
+      )}
+
+      {unclassified > 0 && (
+        <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-warning/50 bg-warning/10 p-4">
+          <Scale className="size-5 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-warning">{t("legalClass.dashboardTitle")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("notifications.unclassifiedBody", { quantity: f.number(unclassified) })}
+            </p>
+          </div>
+          <Link href="/products?class=unclassified" className={buttonClass({ variant: "outline" })}>
+            {t("legalClass.bulkButton")}
           </Link>
         </div>
       )}

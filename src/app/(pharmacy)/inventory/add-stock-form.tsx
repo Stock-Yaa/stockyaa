@@ -16,6 +16,9 @@ export type StockProductOption = {
   strength: string | null;
   unit: string;
   costPrice: number;
+  /** Drugs need a lot number and an expiry date. */
+  isDrug: boolean;
+  manufacturer: string | null;
 };
 
 /** "Add stock" button plus the dialog that records a new batch. */
@@ -109,11 +112,37 @@ export function AddStockButton({ products }: { products: StockProductOption[] })
             label={t("inventory.batchNumber")}
             htmlFor="batchNumber"
             error={errors.batchNumber}
+            required={selected?.isDrug}
           >
-            <Input id="batchNumber" name="batchNumber" />
+            <Input
+              id="batchNumber"
+              name="batchNumber"
+              maxLength={100}
+              required={selected?.isDrug}
+            />
           </Field>
-          <Field label={t("inventory.expiryDate")} htmlFor="expiryDate" error={errors.expiryDate}>
-            <Input id="expiryDate" name="expiryDate" type="date" />
+          <Field
+            label={t("inventory.expiryDate")}
+            htmlFor="expiryDate"
+            error={errors.expiryDate}
+            required={selected?.isDrug}
+          >
+            <Input id="expiryDate" name="expiryDate" type="date" required={selected?.isDrug} />
+          </Field>
+          <Field
+            label={t("inventory.manufacturer")}
+            htmlFor="manufacturer"
+            error={errors.manufacturer}
+            className="sm:col-span-2"
+          >
+            {/* Keyed by product so choosing one pre-fills its manufacturer. */}
+            <Input
+              key={productId}
+              id="manufacturer"
+              name="manufacturer"
+              maxLength={200}
+              defaultValue={selected?.manufacturer ?? ""}
+            />
           </Field>
           <Field
             label={t("inventory.note")}

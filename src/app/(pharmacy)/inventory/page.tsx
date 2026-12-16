@@ -7,9 +7,11 @@ import { FilterSelect, Pagination, SearchInput } from "@/components/ui/list-cont
 import { EmptyState, PageHeader, Toolbar } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { batches, products } from "@/db/schema";
+import { batches, drugTmtProducts, products } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
+import { pickManufacturer } from "@/lib/batch-details";
+import { isDrugClass } from "@/lib/legal-class-labels";
 import { branchScope, inScope } from "@/lib/branches";
 import { getFormat } from "@/lib/format-server";
 import { PAGE_SIZE, likePattern, pageCountOf, parsePage } from "@/lib/pagination";
@@ -71,7 +73,7 @@ export default async function InventoryPage({
     sql`${sellableQuantity} <= ${products.reorderLevel}`,
   );
 
-  const [[stats], [{ lowStockCount }], activeProducts] = await Promise.all([
+  const [[stats], [{ lowStockCount }], productRows] = await Promise.all([
     db
       .select({
         stockValue: sql<number>`coalesce(sum(${batches.quantity} * ${batches.costPrice}) filter (where ${notExpired(today)}), 0)`.mapWith(
@@ -94,11 +96,20 @@ export default async function InventoryPage({
         strength: products.strength,
         unit: products.unit,
         costPrice: products.costPrice,
+        legalClass: products.legalClass,
+        manufacturer: products.manufacturer,
+        tmtManufacturer: drugTmtProducts.manufacturer,
       })
       .from(products)
+      .leftJoin(drugTmtProducts, eq(drugTmtProducts.tpuId, products.tpuId))
       .where(and(eq(products.pharmacyId, pharmacy.id), eq(products.isActive, true)))
       .orderBy(asc(products.name)),
   ]);
+  const activeProducts = productRows.map(({ legalClass, manufacturer, tmtManufacturer, ...row }) => ({
+    ...row,
+    isDrug: isDrugClass(legalClass),
+    manufacturer: pickManufacturer(tmtManufacturer, manufacturer),
+  }));
 
   // A stat card shows its filter; clicking the active one goes back to all stock.
   const cardFilter = (value: (typeof FILTERS)[number]) => {

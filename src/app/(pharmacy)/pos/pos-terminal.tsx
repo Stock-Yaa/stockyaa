@@ -32,11 +32,11 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/form";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import { EmptyState } from "@/components/ui/page";
-import { useT } from "@/i18n/client";
+import { useLocale, useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
 import { priceFor } from "@/lib/pricing";
 import { cn, round2 } from "@/lib/utils";
-import { createPosCustomer, createSale } from "./actions";
+import { createPosCustomer, createSale, getDutyState, type DutyState } from "./actions";
 import {
   TaxBuyerFields,
   buyerFrom,
@@ -45,7 +45,34 @@ import {
   type TaxBuyer,
 } from "../sales/tax-buyer-fields";
 import { CustomerPicker, type PosCustomer } from "./customer-picker";
-import { computeSaleTotals, type PaymentMethod, type SalePayload } from "./totals";
+import type { LegalClass, RegulatoryFlag } from "@/db/schema";
+import {
+  LEGAL_CLASS_LABEL,
+  LEGAL_CLASS_SHORT,
+  LEGAL_CLASS_TONE,
+  PHARMACIST_CLASSES,
+} from "@/lib/legal-class-labels";
+import { computeSaleTotals, type PaymentMethod, type PrescriptionPayload, type SalePayload } from "./totals";
+import {
+  PrescriptionModal,
+  RegisterSection,
+  WaiverModal,
+  emptyPrescription,
+  prescriptionReady,
+  type RxPharmacist,
+  type Waiver,
+} from "./register-fields";
+import { needsBuyerName } from "@/lib/register-rules";
+import {
+  limitMessage,
+  limitTotals,
+  limitsBroken,
+  minimumBuyerAge,
+  type LimitForm,
+  type LimitLine,
+  type LimitRule,
+} from "@/lib/sale-limits";
+import { isDrugClass } from "@/lib/legal-class-labels";
 
 export type PosProduct = {
   id: string;
@@ -61,6 +88,18 @@ export type PosProduct = {
   memberDiscount: number | null;
   staffDiscount: number | null;
   requiresPrescription: boolean;
+  /** Legal class in effect today; dangerous and specially controlled drugs get a badge. */
+  legalClass: LegalClass;
+  /** Sales go into the ข.ย.11 register (the buyer's name is needed). */
+  ky11: boolean;
+  /** Sale limit flags (tramadol, dextromethorphan, antihistamine liquids). */
+  limitFlags: RegulatoryFlag[];
+  /** Solid or liquid for the sale limits; null when the dosage form is not known. */
+  limitForm: LimitForm;
+  /** Tablets, capsules or bottles in one unit sold; null = 1. */
+  piecesPerUnit: number | null;
+  /** One bottle's size in ml. */
+  packVolumeMl: number | null;
   categoryId: string | null;
   /** Sellable (unexpired) units on hand. */
   stock: number;
@@ -75,6 +114,11 @@ export type PosProduct = {
 type PosCategory = { id: string; name: string };
 type CartEntry = { productId: string; quantity: number };
 type CartLine = { product: PosProduct; quantity: number; unitPrice: number; total: number };
+/** A note under a cart line about the pharmacist rule. */
+type DutyNote = { tone: "warning" | "danger"; text: string } | null;
+
+// How often the till checks whether a pharmacist started or ended duty.
+const DUTY_POLL_MS = 30_000;
 type CompletedSale = {
   saleId: string;
   invoiceNumber: string;
@@ -114,14 +158,24 @@ export function PosTerminal({
   customers,
   categories,
   cashShiftId,
+  duty: dutyFromPage,
+  rxPharmacists,
+  limitRules,
 }: {
   products: PosProduct[];
   customers: PosCustomer[];
   categories: PosCategory[];
   /** The open session of this till's drawer; cash cannot be taken without one. */
   cashShiftId: string | null;
+  /** Pharmacists on duty and the branch's lock, as the page was rendered. */
+  duty: DutyState;
+  /** Pharmacists of the branch who may allow a sale without a prescription. */
+  rxPharmacists: RxPharmacist[];
+  /** The legal sale limits in force. */
+  limitRules: LimitRule[];
 }) {
   const t = useT();
+  const locale = useLocale();
   const f = useFormat();
   const router = useRouter();
   const { vatRate, priceRules, branch } = usePharmacy();
@@ -129,6 +183,11 @@ export function PosTerminal({
 
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  // Newer duty status from polling; the page's own wins when it is newer.
+  const [polledDuty, setPolledDuty] = useState<DutyState | null>(null);
+  const duty = polledDuty && polledDuty.checkedAt > dutyFromPage.checkedAt ? polledDuty : dutyFromPage;
+  const covered = duty.pharmacists.length > 0;
+  const [chosenPharmacist, setChosenPharmacist] = useState("");
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [customerId, setCustomerId] = useState("");
   // Customers added at the till, until the refreshed list includes them.
@@ -141,6 +200,39 @@ export function PosTerminal({
   // A full tax receipt the customer asked for, issued with the sale.
   const [taxBuyer, setTaxBuyer] = useState<TaxBuyer | null>(null);
   const [buyerDraft, setBuyerDraft] = useState<TaxBuyer | null>(null);
+  // The registers: buyer's full name (ข.ย.10 / 11) and the prescription (ข.ย.12).
+  const [buyerName, setBuyerName] = useState("");
+  // null: the default (on when the cart has a specially controlled drug).
+  const [rxChoice, setRxChoice] = useState<boolean | null>(null);
+  const [prescription, setPrescription] = useState<PrescriptionPayload | null>(null);
+  const [rxDraft, setRxDraft] = useState<PrescriptionPayload | null>(null);
+  const [waiver, setWaiver] = useState<Waiver | null>(null);
+  const [waiverOpen, setWaiverOpen] = useState(false);
+  // The cashier confirmed the buyer's age for a limit with a minimum age (tramadol).
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+
+  // A pharmacist may start or end duty on another screen: check now and then,
+  // and whenever the till comes back into view. The server checks again on sale.
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      getDutyState(branch.id)
+        .then((state) => {
+          if (!cancelled && state) setPolledDuty(state);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(refresh, DUTY_POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [branch.id]);
   const [pending, startTransition] = useTransition();
   // Set at once on the first "Complete sale", before `pending` re-renders, so
   // a scanner Enter and a click in the same instant make one sale, not two.
@@ -186,6 +278,63 @@ export function PosTerminal({
   const unitCount = lines.reduce((sum, line) => sum + line.quantity, 0);
   const hasUnavailable = lines.some((line) => line.quantity < 1);
   const hasPrescription = lines.some((line) => line.product.requiresPrescription);
+  const isLocked = (product: PosProduct) => PHARMACIST_CLASSES.includes(product.legalClass);
+  const hasLockedLine = lines.some((line) => isLocked(line.product));
+  // Locked drugs left in the cart after the last pharmacist ended duty.
+  const blockedLines = duty.lockOn && !covered ? lines.filter((line) => isLocked(line.product)) : [];
+  function dutyNote(product: PosProduct): DutyNote {
+    if (covered) return null;
+    if (isLocked(product)) {
+      return duty.lockOn
+        ? { tone: "danger", text: t("duty.blockedLine") }
+        : { tone: "warning", text: t("duty.noPharmacistLine") };
+    }
+    if (product.legalClass === "unclassified") return { tone: "warning", text: t("duty.unclassifiedLine") };
+    return null;
+  }
+
+  // Register rules of the cart (the server checks them again).
+  const needsBuyer = lines.some((line) =>
+    needsBuyerName({ legalClass: line.product.legalClass, flags: line.product.ky11 ? ["ky11"] : [] }),
+  );
+  const hasSpecial = lines.some((line) => line.product.legalClass === "special_controlled");
+  const showPrescription = lines.some((line) => isDrugClass(line.product.legalClass));
+  const rxActive = showPrescription && (rxChoice ?? hasSpecial);
+  const registersReady =
+    (!needsBuyer || buyerName.trim() !== "") &&
+    (!rxActive || prescriptionReady(prescription)) &&
+    (!hasSpecial || rxActive || waiver !== null);
+  // The legal sale limits, added up over the cart (the server checks them again).
+  const limitLines = (entries: { product: PosProduct; quantity: number }[]): LimitLine[] =>
+    entries.map(({ product, quantity }) => ({
+      productId: product.id,
+      quantity,
+      flags: product.limitFlags,
+      form: product.limitForm,
+      piecesPerUnit: product.piecesPerUnit,
+      packVolumeMl: product.packVolumeMl,
+    }));
+  const cartLimitLines = limitLines(lines);
+  const limitsOver = limitsBroken(cartLimitLines, limitRules);
+  const buyerAge = minimumBuyerAge(cartLimitLines, limitRules);
+  const volumeMissingNames = [
+    ...new Set(limitTotals(cartLimitLines, limitRules).flatMap((total) => total.volumeMissing)),
+  ].map((id) => productById.get(id)?.name ?? "");
+  const limitsReady = limitsOver.length === 0 && (buyerAge === null || ageConfirmed);
+
+  function toggleRx(on: boolean) {
+    if (on) {
+      setRxChoice(true);
+      if (!prescriptionReady(prescription)) setRxDraft(prescription ?? emptyPrescription(selectedCustomer));
+      return;
+    }
+    // A specially controlled drug without a prescription needs a pharmacist's PIN.
+    if (hasSpecial && !waiver) {
+      setWaiverOpen(true);
+      return;
+    }
+    setRxChoice(false);
+  }
 
   const totals = computeSaleTotals(
     lines.map((line) => ({ quantity: line.quantity, unitPrice: line.unitPrice })),
@@ -196,7 +345,15 @@ export function PosTerminal({
   const received = parseAmount(receivedInput);
   const paidEnough = !isCash || received >= totals.total;
   const drawerClosed = isCash && !cashShiftId;
-  const canComplete = lines.length > 0 && !hasUnavailable && paidEnough && !drawerClosed && !pending;
+  const canComplete =
+    lines.length > 0 &&
+    !hasUnavailable &&
+    paidEnough &&
+    !drawerClosed &&
+    blockedLines.length === 0 &&
+    registersReady &&
+    limitsReady &&
+    !pending;
 
   const term = query.trim().toLowerCase();
   const visibleProducts = products.filter(
@@ -217,6 +374,10 @@ export function PosTerminal({
   }
 
   function addProduct(product: PosProduct) {
+    if (duty.lockOn && !covered && isLocked(product)) {
+      toast.error(t("duty.blockedProduct", { name: product.name }));
+      return;
+    }
     if (product.stock <= 0) {
       toast.error(t("pos.productOutOfStock", { name: product.name }));
       return;
@@ -226,6 +387,18 @@ export function PosTerminal({
         t("pos.maxStock", { name: product.name, count: f.number(product.stock) }),
       );
       return;
+    }
+    if (product.limitFlags.length > 0) {
+      const next = lines.some((line) => line.product.id === product.id)
+        ? lines.map((line) => (line.product.id === product.id ? { ...line, quantity: line.quantity + 1 } : line))
+        : [...lines, { product, quantity: 1 }];
+      const broken = limitsBroken(limitLines(next), limitRules).filter(
+        (rule) => !limitsOver.some((over) => over.id === rule.id),
+      );
+      if (broken.length > 0) {
+        toast.error(broken.map((rule) => limitMessage(rule, locale)).join(" "));
+        return;
+      }
     }
     setCart((current) =>
       current.some((entry) => entry.productId === product.id)
@@ -298,6 +471,11 @@ export function PosTerminal({
       amountPaid: isCash ? received : totals.total,
       shiftId: cashShiftId,
       taxBuyer: taxBuyer ? buyerPayload(taxBuyer, selectedCustomer?.id ?? null) : null,
+      pharmacistId: chosenPharmacist || null,
+      buyerName: needsBuyer ? buyerName.trim() : null,
+      prescription: rxActive && prescription ? prescription : null,
+      waiverToken: hasSpecial && !rxActive ? (waiver?.token ?? null) : null,
+      buyerAgeConfirmed: buyerAge !== null && ageConfirmed,
     };
     startTransition(async () => {
       try {
@@ -306,6 +484,11 @@ export function PosTerminal({
           setCart([]);
           setCustomerId("");
           setTaxBuyer(null);
+          setBuyerName("");
+          setRxChoice(null);
+          setPrescription(null);
+          setWaiver(null);
+          setAgeConfirmed(false);
           setShowDiscount(false);
           setDiscountInput("");
           setReceivedInput("");
@@ -426,7 +609,11 @@ export function PosTerminal({
           <CustomerPicker
             customers={allCustomers}
             selected={selectedCustomer}
-            onSelect={(customer) => setCustomerId(customer?.id ?? "")}
+            onSelect={(customer) => {
+              setCustomerId(customer?.id ?? "");
+              // The buyer's name for the registers starts as the customer's.
+              if (customer && !buyerName.trim()) setBuyerName(customer.name);
+            }}
             onCreate={addCustomer}
             disabled={pending}
           />
@@ -533,6 +720,7 @@ export function PosTerminal({
                 onQuantity={(quantity) => setQuantity(line.product, quantity)}
                 onRemove={() => removeProduct(line.product.id)}
                 onDone={refocusSearch}
+                note={dutyNote(line.product)}
               />
             ))}
           </ul>
@@ -670,6 +858,89 @@ export function PosTerminal({
             </p>
           )}
 
+          {blockedLines.length > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              <p>{t("duty.blockedCart")}</p>
+            </div>
+          )}
+
+          {limitsOver.length > 0 && (
+            <div
+              role="alert"
+              data-sale-limit
+              className="flex items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              <div className="space-y-1">
+                <p className="font-medium">{t("saleLimits.overTitle")}</p>
+                {limitsOver.map((rule) => (
+                  <p key={rule.id}>{limitMessage(rule, locale)}</p>
+                ))}
+              </div>
+            </div>
+          )}
+          {volumeMissingNames.length > 0 && limitsOver.length === 0 && (
+            <p className="flex gap-2 rounded-lg bg-warning/15 px-3 py-2 text-sm text-warning">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              {t("saleLimits.volumeMissing", { names: volumeMissingNames.join(", ") })}
+            </p>
+          )}
+          {buyerAge !== null && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-border p-3 text-sm">
+              <input
+                id="pos-buyer-age"
+                type="checkbox"
+                className="mt-0.5 size-4 accent-primary"
+                checked={ageConfirmed}
+                disabled={pending}
+                onChange={(e) => setAgeConfirmed(e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">{t("saleLimits.ageConfirm", { age: buyerAge })}</span>
+                <span className="block text-xs text-muted-foreground">{t("saleLimits.ageConfirmHint")}</span>
+              </span>
+            </label>
+          )}
+
+          {hasLockedLine && duty.pharmacists.length > 1 && (
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">{t("duty.pharmacistForSale")}</span>
+              <select
+                value={chosenPharmacist}
+                onChange={(e) => setChosenPharmacist(e.target.value)}
+                className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                {duty.pharmacists.map((p, index) => (
+                  <option key={p.id} value={index === 0 ? "" : p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <RegisterSection
+            needsBuyer={needsBuyer}
+            buyerName={buyerName}
+            onBuyerName={setBuyerName}
+            showPrescription={showPrescription}
+            hasSpecial={hasSpecial}
+            rxActive={rxActive}
+            prescription={prescription}
+            waiver={waiver}
+            onRxToggle={toggleRx}
+            onEditPrescription={() => setRxDraft(prescription ?? emptyPrescription(selectedCustomer))}
+            onUndoWaiver={() => {
+              setWaiver(null);
+              setRxChoice(null);
+            }}
+            disabled={pending}
+          />
+
           {hasPrescription && (
             <div
               role="note"
@@ -722,6 +993,28 @@ export function PosTerminal({
           </form>
         )}
       </Modal>
+
+      <PrescriptionModal
+        draft={rxDraft}
+        onChange={setRxDraft}
+        onClose={() => setRxDraft(null)}
+        onSave={(rx) => {
+          setPrescription(rx);
+          setRxChoice(true);
+          setRxDraft(null);
+        }}
+      />
+      <WaiverModal
+        open={waiverOpen}
+        branchId={branch.id}
+        pharmacists={rxPharmacists}
+        onClose={() => setWaiverOpen(false)}
+        onWaived={(granted) => {
+          setWaiver(granted);
+          setRxChoice(false);
+          setWaiverOpen(false);
+        }}
+      />
 
       <Modal
         open={completed !== null}
@@ -804,6 +1097,18 @@ function SummaryRow({
   );
 }
 
+/** Badge for a dangerous or specially controlled drug; nothing for other classes. */
+function ClassBadge({ legalClass }: { legalClass: LegalClass }) {
+  const t = useT();
+  const short = LEGAL_CLASS_SHORT[legalClass];
+  if (!short) return null;
+  return (
+    <Badge tone={LEGAL_CLASS_TONE[legalClass]} title={t(LEGAL_CLASS_LABEL[legalClass])}>
+      {t(short)}
+    </Badge>
+  );
+}
+
 function ProductTile({
   product,
   inCart,
@@ -841,8 +1146,9 @@ function ProductTile({
             {product.name}
           </span>
         </span>
-        {(product.requiresPrescription || product.expiresSoon) && (
+        {(product.requiresPrescription || product.expiresSoon || LEGAL_CLASS_SHORT[product.legalClass]) && (
           <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            <ClassBadge legalClass={product.legalClass} />
             {product.requiresPrescription && (
               <Badge tone="danger" title={t("pos.rxTitle")}>
                 {t("pos.rx")}
@@ -900,8 +1206,11 @@ function CartRow({
   onQuantity,
   onRemove,
   onDone,
+  note,
 }: {
   line: CartLine;
+  /** Pharmacist rule note for this line, if any. */
+  note: DutyNote;
   disabled: boolean;
   onQuantity: (quantity: number) => void;
   onRemove: () => void;
@@ -919,6 +1228,7 @@ function CartRow({
       <div className="flex items-start justify-between gap-3">
         <p className="flex min-w-0 items-center gap-2 text-sm font-medium">
           <span className="truncate">{product.name}</span>
+          <ClassBadge legalClass={product.legalClass} />
           {product.requiresPrescription && (
             <Badge tone="danger" title={t("pos.rxTitle")}>
               {t("pos.rx")}
@@ -991,6 +1301,17 @@ function CartRow({
           </Button>
         </div>
       </div>
+      {note && (
+        <p
+          className={cn(
+            "mt-1.5 flex items-center gap-1.5 text-xs",
+            note.tone === "danger" ? "text-destructive" : "text-warning",
+          )}
+        >
+          <TriangleAlert className="size-3.5 shrink-0" />
+          {note.text}
+        </p>
+      )}
     </li>
   );
 }

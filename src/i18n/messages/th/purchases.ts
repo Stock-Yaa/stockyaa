@@ -55,6 +55,12 @@ const purchases: typeof en = {
   cancelConfirm: "ยืนยันยกเลิกใบสั่งซื้อ",
   cancelled: "ยกเลิกใบสั่งซื้อเรียบร้อยแล้ว",
   notOrdered: "ใบสั่งซื้อนี้รับสินค้าหรือยกเลิกไปแล้ว",
+
+  // Batch details (drug registers)
+  manufacturer: "ผู้ผลิต",
+  batchRequired: "ยาต้องระบุเลขล็อต",
+  expiryRequired: "ยาต้องระบุวันหมดอายุ",
+  drugBatchHint: "ยา (ทุกประเภทยกเว้น \"ไม่ใช่ยา\") ต้องระบุเลขล็อตและวันหมดอายุเมื่อรับเข้า และจะถูกบันทึกลงบัญชี ข.ย.9",
 };
 
 export default purchases;

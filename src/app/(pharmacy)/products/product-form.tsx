@@ -15,6 +15,7 @@ import { saveProduct } from "./actions";
 import { PriceFields } from "./price-fields";
 import { ProductPhotos, uploadPhotos, type QueuedPhoto } from "./product-photos";
 import { TmtPicker } from "./tmt-picker";
+import { LegalClassFields, type LegalClassInfo } from "./legal-class-fields";
 import type { TmtSearchResult } from "@/lib/drug-database";
 
 export type CategoryOption = { id: string; name: string };
@@ -37,6 +38,9 @@ export function ProductFormButton({
   categories,
   photos = [],
   tmt = null,
+  legal = null,
+  canEditClass,
+  today,
 }: {
   product?: Product;
   categories: CategoryOption[];
@@ -44,6 +48,12 @@ export function ProductFormButton({
   photos?: PhotoRef[];
   /** The TMT product it is linked to, when it is in the drug database. */
   tmt?: TmtSearchResult | null;
+  /** The saved product's legal class, flags and class history. */
+  legal?: LegalClassInfo | null;
+  /** Only an admin sets the legal class. */
+  canEditClass: boolean;
+  /** Today in the pharmacy's time zone. */
+  today: string;
 }) {
   const t = useT();
   const router = useRouter();
@@ -200,6 +210,42 @@ export function ProductFormButton({
           >
             <Input id="unit" name="unit" defaultValue={product?.unit ?? "pcs"} />
           </Field>
+          <Field label={t("products.packSize")} htmlFor="packSize" error={errors.packSize} hint={t("products.packSizeHint")}>
+            <Input id="packSize" name="packSize" maxLength={50} placeholder="10's" defaultValue={product?.packSize ?? ""} />
+          </Field>
+          <Field
+            label={t("products.piecesPerUnit")}
+            htmlFor="piecesPerUnit"
+            error={errors.piecesPerUnit}
+            hint={t("products.piecesPerUnitHint")}
+          >
+            <Input
+              id="piecesPerUnit"
+              name="piecesPerUnit"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              placeholder="1"
+              defaultValue={product?.piecesPerUnit ?? ""}
+            />
+          </Field>
+          <Field
+            label={t("products.packVolumeMl")}
+            htmlFor="packVolumeMl"
+            error={errors.packVolumeMl}
+            hint={t("products.packVolumeMlHint")}
+          >
+            <Input
+              id="packVolumeMl"
+              name="packVolumeMl"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              defaultValue={product?.packVolumeMl ?? ""}
+            />
+          </Field>
           <Field
             label={t("products.reorderLevel")}
             htmlFor="reorderLevel"
@@ -216,6 +262,7 @@ export function ProductFormButton({
               defaultValue={product?.reorderLevel ?? 10}
             />
           </Field>
+          <LegalClassFields info={product ? legal : null} canEdit={canEditClass} today={today} errors={errors} />
           <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2">
             <input
               type="checkbox"

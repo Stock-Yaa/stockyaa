@@ -1,4 +1,12 @@
-import { CalendarClock, CalendarX, CircleCheck, PackageX, ShoppingCart, TriangleAlert } from "lucide-react";
+import {
+  CalendarClock,
+  CalendarX,
+  CircleCheck,
+  ClipboardPen,
+  PackageX,
+  ShoppingCart,
+  TriangleAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { Badge, StatCard } from "@/components/ui/card";
@@ -9,6 +17,7 @@ import { getDb } from "@/db";
 import type { MessageKey, Translate } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
+import { countIncompleteBatches } from "@/lib/batch-details";
 import { branchScope } from "@/lib/branches";
 import { addDays, daysBetween, todayInTimezone } from "@/lib/dates";
 import type { Format } from "@/lib/format";
@@ -72,10 +81,12 @@ export default async function StockAlertsPage({
   // sorted and paged here rather than in one SQL query. Alerts are for the
   // current branch: its stock against each product's reorder level.
   const scope = branchScope(branch);
-  const [lowProducts, expiringBatches] = await Promise.all([
+  const [lowProducts, expiringBatches, incomplete] = await Promise.all([
     getLowStockProducts(db, scope, today),
     getBatchesExpiringBetween(db, scope, null, alertUntil),
+    countIncompleteBatches(db, pharmacy.id),
   ]);
+  const incompleteCount = incomplete.get(branch.id) ?? 0;
 
   const alerts: Alert[] = [
     ...lowProducts.map((p) => ({
@@ -146,6 +157,24 @@ export default async function StockAlertsPage({
   return (
     <>
       <PageHeader title={t("nav.stockAlerts")} description={t("inventory.alertsDescription")} />
+
+      {incompleteCount > 0 && (
+        <Link
+          href="/inventory/alerts/batches"
+          className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm transition-colors hover:bg-warning/15"
+        >
+          <ClipboardPen className="size-5 shrink-0 text-warning" />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">
+              {t("inventory.batchesToCompleteBanner", { count: f.number(incompleteCount) })}
+            </span>{" "}
+            <span className="text-muted-foreground">{t("inventory.batchesToCompleteBannerHint")}</span>
+          </span>
+          <span className={buttonClass({ variant: "outline", size: "sm" })}>
+            {t("inventory.batchesToCompleteOpen")}
+          </span>
+        </Link>
+      )}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

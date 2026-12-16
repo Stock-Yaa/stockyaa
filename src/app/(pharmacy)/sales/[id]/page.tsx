@@ -6,7 +6,7 @@ import { buttonClass } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { PageHeader } from "@/components/ui/page";
 import { getDb } from "@/db";
-import { creditNotes, customers, saleItems, sales, taxInvoices, users } from "@/db/schema";
+import { creditNotes, customers, saleItems, salePrescriptions, sales, taxInvoices, users } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
 import { branchScope, inScope } from "@/lib/branches";
@@ -23,6 +23,7 @@ import { PAYMENT_METHOD_LABEL } from "../labels";
 import { PrintButton } from "./print-button";
 import { saleVatRate } from "./tax-document";
 import { IssueTaxReceiptButton } from "./tax-receipt-button";
+import { PrescriptionPhotoButton } from "./prescription-photo";
 
 export const generateMetadata = pageTitle("sales.receipt");
 
@@ -80,6 +81,29 @@ export default async function SaleReceiptPage({
     .limit(1);
   if (!row) notFound();
   const { sale, customerName, cashierName, taxNumber, creditNumber } = row;
+  // Pharmacist on duty when the sale was made (Module 5).
+  const [pharmacist] = sale.pharmacistId
+    ? await db
+        .select({ name: users.name })
+        .from(users)
+        .where(and(eq(users.id, sale.pharmacistId), eq(users.pharmacyId, pharmacy.id)))
+        .limit(1)
+    : [];
+  // Register details: prescription (ข.ย.12) and who allowed a sale without one.
+  const [prescription] = sale.onPrescription
+    ? await db
+        .select()
+        .from(salePrescriptions)
+        .where(and(eq(salePrescriptions.saleId, sale.id), eq(salePrescriptions.pharmacyId, pharmacy.id)))
+        .limit(1)
+    : [];
+  const [waivedBy] = sale.prescriptionWaivedBy
+    ? await db
+        .select({ name: users.name })
+        .from(users)
+        .where(and(eq(users.id, sale.prescriptionWaivedBy), eq(users.pharmacyId, pharmacy.id)))
+        .limit(1)
+    : [];
   // A VAT sale's receipt is an abbreviated tax invoice (ใบกำกับภาษีอย่างย่อ).
   const vatSale = sale.tax > 0 && sale.taxIncluded;
   const vatRate = saleVatRate(sale, pharmacy);
@@ -139,6 +163,7 @@ export default async function SaleReceiptPage({
     [t("sales.cashier"), cashierName ?? "—"],
     [t("sales.customer"), customerName ?? t("sales.walkIn")],
   ];
+  if (pharmacist) details.push([t("duty.pharmacist"), pharmacist.name]);
   if (sale.priceLevel !== "regular") {
     details.push([t("sales.priceLevel"), t(PRICE_LEVEL_LABEL[sale.priceLevel])]);
   }
@@ -342,6 +367,61 @@ export default async function SaleReceiptPage({
           </>
         )}
       </article>
+
+      {(sale.buyerName || prescription || waivedBy) && (
+        <section className="mx-auto mt-4 w-full max-w-sm rounded-xl border border-border bg-card p-4 text-sm shadow-xs print:hidden">
+          <h2 className="mb-2 font-semibold">{t("registers.saleRegisters")}</h2>
+          <dl className="space-y-2">
+            {sale.buyerName && (
+              <div>
+                <dt className="text-xs text-muted-foreground">{t("registers.buyerOnSale")}</dt>
+                <dd>{sale.buyerName}</dd>
+              </div>
+            )}
+            {prescription && (
+              <>
+                <div>
+                  <dt className="text-xs text-muted-foreground">{t("registers.prescriberOnSale")}</dt>
+                  <dd>
+                    {prescription.prescriberName}
+                    {prescription.prescriberLicense && <> · {prescription.prescriberLicense}</>}
+                    <span className="block text-muted-foreground">{prescription.prescriberAddress}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">{t("registers.patientOnSale")}</dt>
+                  <dd>
+                    {prescription.patientName} · {t("registers.age", { age: prescription.patientAge })}
+                    <span className="block text-muted-foreground">{prescription.patientAddress}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="mb-1 text-xs text-muted-foreground">{t("registers.photo")}</dt>
+                  <dd className="space-y-2">
+                    {prescription.imagePath && (
+                      <a href={`/sales/${sale.id}/prescription-photo`} target="_blank" rel="noopener noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- private file served by our own route */}
+                        <img
+                          src={`/sales/${sale.id}/prescription-photo?v=${encodeURIComponent(prescription.imagePath)}`}
+                          alt={t("registers.photo")}
+                          className="max-h-64 rounded-lg border border-border"
+                        />
+                      </a>
+                    )}
+                    <PrescriptionPhotoButton saleId={sale.id} hasPhoto={prescription.imagePath !== null} />
+                  </dd>
+                </div>
+              </>
+            )}
+            {waivedBy && (
+              <div>
+                <dt className="text-xs text-muted-foreground">{t("registers.waivedOnSale")}</dt>
+                <dd>{waivedBy.name}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
     </>
   );
 }

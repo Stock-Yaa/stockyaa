@@ -25,6 +25,7 @@ export async function GET() {
       100,
       "LOT-001",
       "2027-12-31",
+      "household",
     ],
     [
       "Amoxicillin 500",
@@ -44,6 +45,7 @@ export async function GET() {
       "",
       "",
       "",
+      "dangerous",
     ],
   ]);
 }

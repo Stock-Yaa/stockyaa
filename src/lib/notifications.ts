@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { DbOrTx } from "@/db";
 import {
   batches as batchesTable,
@@ -11,10 +11,17 @@ import {
 } from "@/db/schema";
 import { canSwitchBranch } from "./active-branch";
 import { branchScope, listBranches } from "./branches";
+import { countIncompleteBatches } from "./batch-details";
+import { closeStaleSessions } from "./pharmacist-duty";
 import { addDays, daysBetween, todayInTimezone } from "./dates";
+import { countUnclassified, refreshCurrentClasses } from "./legal-class";
 import { getBatchesExpiringBetween, getLowStockProducts } from "./reports";
 import { subscriptionState } from "./subscription";
 import { daysFromNow, daysUntil, now } from "./time";
+import { unreviewedOvertime } from "./overtime";
+import { getPayrollRules } from "./payroll-rules";
+import { missedClockOuts } from "./time-clock";
+import { unsignedRegisterForms } from "./register-queries";
 
 /*
  * Notifications are created by scanning the pharmacy's current state, not by
@@ -36,8 +43,14 @@ const KEEP_READ_DAYS = 90;
 /** Types that concern the whole pharmacy rather than one branch. */
 export const PHARMACY_WIDE_TYPES: NotificationType[] = ["subscription_ended", "subscription_ending"];
 const STOCK_TYPES: NotificationType[] = ["out_of_stock", "low_stock", "expired", "expiring"];
-/** Types only managers and admins see; created by the code that raises them, not by the scan. */
-const MANAGER_TYPES: NotificationType[] = ["cash_review", "price_discount"];
+/** Types only managers and admins see (missed clock-outs come from the scan, the others from the code that raises them). */
+const MANAGER_TYPES: NotificationType[] = [
+  "cash_review",
+  "price_discount",
+  "missed_clock_out",
+  "registers_unprinted",
+  "unapproved_overtime",
+];
 
 type NewNotification = typeof notifications.$inferInsert;
 
@@ -77,6 +90,16 @@ export async function scanNotifications(db: DbOrTx, pharmacy: Pharmacy): Promise
     }),
   );
 
+  // Duty sessions left open from an earlier day are closed at that day's end.
+  await closeStaleSessions(db, pharmacy.id, pharmacy.timezone);
+
+  // Class changes scheduled for today take effect before anything counts them.
+  await refreshCurrentClasses(db, pharmacy.id, today);
+  const unclassified = await countUnclassified(db, pharmacy.id);
+  const incomplete = await countIncompleteBatches(db, pharmacy.id);
+
+  const missed = await missedClockOuts(db, pharmacy.id, pharmacy.timezone);
+
   const rows: NewNotification[] = [];
   const add = (
     branchId: string | null,
@@ -105,6 +128,9 @@ export async function scanNotifications(db: DbOrTx, pharmacy: Pharmacy): Promise
     }
   }
 
+  // Until a manager fixes the entry (then the scan below removes it).
+  for (const m of missed) add(m.branchId, "missed_clock_out", m.id, { name: m.name, day: m.day });
+
   const endsAt = pharmacy.subscriptionEndsAt;
   if (endsAt) {
     const state = subscriptionState(pharmacy, now());
@@ -125,6 +151,122 @@ export async function scanNotifications(db: DbOrTx, pharmacy: Pharmacy): Promise
       .values(rows)
       .onConflictDoNothing({ target: [notifications.pharmacyId, notifications.key] });
   }
+
+  // One notification for products without a legal class (admins only: they
+  // set it), with the count kept current; a new one each week while any are left.
+  const unclassifiedKey = `unclassified_products:${period}`;
+  if (unclassified > 0) {
+    await db
+      .insert(notifications)
+      .values({
+        pharmacyId: pharmacy.id,
+        branchId: null,
+        type: "unclassified_products",
+        key: unclassifiedKey,
+        data: { quantity: unclassified },
+      })
+      .onConflictDoUpdate({
+        target: [notifications.pharmacyId, notifications.key],
+        set: { data: { quantity: unclassified } },
+      });
+  }
+  await db
+    .delete(notifications)
+    .where(
+      and(
+        eq(notifications.pharmacyId, pharmacy.id),
+        eq(notifications.type, "unclassified_products"),
+        unclassified > 0 ? ne(notifications.key, unclassifiedKey) : undefined,
+      ),
+    );
+
+  // One notification per branch for drug batches without a lot number or
+  // expiry date, kept current the same way.
+  const incompleteKeys: string[] = [];
+  for (const branch of active) {
+    const quantity = incomplete.get(branch.id) ?? 0;
+    if (quantity === 0) continue;
+    const key = `incomplete_batches:${branch.id}:${period}`;
+    incompleteKeys.push(key);
+    await db
+      .insert(notifications)
+      .values({ pharmacyId: pharmacy.id, branchId: branch.id, type: "incomplete_batches", key, data: { quantity } })
+      .onConflictDoUpdate({
+        target: [notifications.pharmacyId, notifications.key],
+        set: { data: { quantity } },
+      });
+  }
+  await db
+    .delete(notifications)
+    .where(
+      and(
+        eq(notifications.pharmacyId, pharmacy.id),
+        eq(notifications.type, "incomplete_batches"),
+        incompleteKeys.length > 0 ? notInArray(notifications.key, incompleteKeys) : undefined,
+      ),
+    );
+
+  // Extra time outside the roster that no manager has reviewed (it is not
+  // paid until they do): one notification per branch, kept current the same way.
+  const overtime = await unreviewedOvertime(
+    db,
+    pharmacy.id,
+    pharmacy.timezone,
+    await getPayrollRules(db, pharmacy.id),
+    today,
+  );
+  const overtimeKeys: string[] = [];
+  for (const [branchId, quantity] of overtime) {
+    const key = `unapproved_overtime:${branchId}:${period}`;
+    overtimeKeys.push(key);
+    await db
+      .insert(notifications)
+      .values({ pharmacyId: pharmacy.id, branchId, type: "unapproved_overtime", key, data: { quantity } })
+      .onConflictDoUpdate({
+        target: [notifications.pharmacyId, notifications.key],
+        set: { data: { quantity } },
+      });
+  }
+  await db
+    .delete(notifications)
+    .where(
+      and(
+        eq(notifications.pharmacyId, pharmacy.id),
+        eq(notifications.type, "unapproved_overtime"),
+        overtimeKeys.length > 0 ? notInArray(notifications.key, overtimeKeys) : undefined,
+      ),
+    );
+
+  // From the start of each month: last month's ข.ย. registers not yet marked
+  // as printed and signed, one notification per branch until they all are.
+  const lastMonthEnd = addDays(`${today.slice(0, 7)}-01`, -1);
+  const lastMonth = `${lastMonthEnd.slice(0, 7)}-01`;
+  const unsigned = await unsignedRegisterForms(
+    db,
+    pharmacy.id,
+    active.map((b) => b.id),
+    lastMonth,
+    lastMonthEnd,
+  );
+  const unsignedKeys: string[] = [];
+  for (const [branchId, quantity] of unsigned) {
+    const key = `registers_unprinted:${branchId}:${lastMonth.slice(0, 7)}`;
+    unsignedKeys.push(key);
+    const data = { month: lastMonth.slice(0, 7), quantity };
+    await db
+      .insert(notifications)
+      .values({ pharmacyId: pharmacy.id, branchId, type: "registers_unprinted", key, data })
+      .onConflictDoUpdate({ target: [notifications.pharmacyId, notifications.key], set: { data } });
+  }
+  await db
+    .delete(notifications)
+    .where(
+      and(
+        eq(notifications.pharmacyId, pharmacy.id),
+        eq(notifications.type, "registers_unprinted"),
+        unsignedKeys.length > 0 ? notInArray(notifications.key, unsignedKeys) : undefined,
+      ),
+    );
   await db
     .delete(notifications)
     .where(
@@ -132,6 +274,13 @@ export async function scanNotifications(db: DbOrTx, pharmacy: Pharmacy): Promise
         eq(notifications.pharmacyId, pharmacy.id),
         or(
           and(isNotNull(notifications.readAt), lt(notifications.createdAt, daysFromNow(-KEEP_READ_DAYS))),
+          and(
+            eq(notifications.type, "missed_clock_out"),
+            notInArray(
+              notifications.key,
+              rows.filter((row) => row.type === "missed_clock_out").map((row) => row.key),
+            ),
+          ),
           // Stock alerts from before branches existed: the scan above has just
           // recreated whatever still applies, now tied to its branch.
           and(isNull(notifications.branchId), inArray(notifications.type, STOCK_TYPES)),

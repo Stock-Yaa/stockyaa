@@ -14,6 +14,7 @@ import { CashRulesForm } from "./cash-rules-form";
 import { LabelSettingsForm } from "./label-settings-form";
 import { sampleLabel } from "./label-sample";
 import { InvoiceFormatForm } from "./invoice-format-form";
+import { LiquidFormsForm } from "./liquid-forms-form";
 import { ProfileForm } from "./profile-form";
 
 export const generateMetadata = pageTitle("settings.title");
@@ -118,6 +119,18 @@ export default async function SettingsPage() {
                 cashRecounts: pharmacy.cashRecounts,
               }}
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {user.role === "admin" && (
+        <Card className="mt-6 max-w-4xl">
+          <CardHeader className="block">
+            <CardTitle>{t("legalClass.settingsTitle")}</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">{t("legalClass.settingsDescription")}</p>
+          </CardHeader>
+          <CardContent>
+            <LiquidFormsForm words={pharmacy.liquidDosageForms} />
           </CardContent>
         </Card>
       )}

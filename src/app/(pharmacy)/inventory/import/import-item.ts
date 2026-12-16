@@ -29,6 +29,8 @@ export type ImportItem = {
   openingQuantity: string;
   openingBatchNumber: string;
   openingExpiryDate: string;
+  /** Legal class key (household, dangerous, …); blank = not set. */
+  legalClass: string;
 };
 
 export const MAX_IMPORT_ROWS = 500;
@@ -52,6 +54,7 @@ const BLANK: Omit<ImportItem, "key" | "name"> = {
   openingQuantity: "",
   openingBatchNumber: "",
   openingExpiryDate: "",
+  legalClass: "",
 };
 
 export function itemFromDrug(drug: CatalogDrug): ImportItem {
@@ -87,6 +90,7 @@ export const CSV_COLUMNS = {
   opening_quantity: "openingQuantity",
   batch_number: "openingBatchNumber",
   expiry_date: "openingExpiryDate",
+  legal_class: "legalClass",
 } as const satisfies Record<string, keyof ImportItem>;
 
 const YES = new Set(["yes", "y", "true", "1", "rx", "ใช่"]);
@@ -105,6 +109,41 @@ function normaliseDate(value: string): string {
   if (!parts) return v;
   const year = Number(parts[0]) > 2400 ? Number(parts[0]) - 543 : Number(parts[0]);
   return `${year}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
+}
+
+/** Legal class keys, and the Thai names people may type instead. */
+const CLASS_KEYS = [
+  "household",
+  "packaged",
+  "dangerous",
+  "special_controlled",
+  "psychotropic",
+  "narcotic_3",
+  "non_drug",
+  "unclassified",
+] as const;
+const THAI_CLASS_NAMES: Record<string, (typeof CLASS_KEYS)[number]> = {
+  "ยาสามัญประจำบ้าน": "household",
+  "ยาบรรจุเสร็จ": "packaged",
+  "ยาอันตราย": "dangerous",
+  "ยาควบคุมพิเศษ": "special_controlled",
+  "วัตถุออกฤทธิ์": "psychotropic",
+  "ยาเสพติดให้โทษประเภท3": "narcotic_3",
+  "ไม่ใช่ยา": "non_drug",
+  "ยังไม่ระบุ": "unclassified",
+};
+
+/**
+ * A legal_class cell as a class key: "Special controlled", "special-controlled"
+ * and "ยาควบคุมพิเศษ" all give special_controlled. Anything else is passed
+ * through for the server to reject.
+ */
+function normaliseClass(value: string): string {
+  const v = value.trim();
+  if (!v) return "";
+  const key = v.toLowerCase().replace(/[\s-]+/g, "_");
+  if ((CLASS_KEYS as readonly string[]).includes(key)) return key;
+  return THAI_CLASS_NAMES[v.replace(/\s+/g, "")] ?? v;
 }
 
 /** "Sale Price" / "sale-price" / "SALE_PRICE" -> "sale_price". */
@@ -134,6 +173,7 @@ export function itemsFromCsv(rows: string[][], fileKey: string) {
         // Unclear: ticked to be safe, and flagged for the user to confirm.
         if (!YES.has(value) && !NO.has(value)) item.prescriptionText = cell;
       } else if (field === "openingExpiryDate") item.openingExpiryDate = normaliseDate(cell);
+      else if (field === "legalClass") item.legalClass = normaliseClass(cell);
       // Keep the default reorder level when the column is blank.
       else if (field === "reorderLevel") item.reorderLevel = cell || DEFAULT_REORDER_LEVEL;
       else item[field] = cell;

@@ -73,6 +73,24 @@ export function zonedDayStart(day: string, timeZone: string): Date {
   return new Date(asUtc - zoneOffsetMs(guess, timeZone));
 }
 
+/**
+ * The instant of wall-clock time `local` ("YYYY-MM-DDTHH:mm", as a
+ * datetime-local input sends it) in `timeZone`; null if it is not one.
+ */
+export function zonedDateTime(local: string, timeZone: string): Date | null {
+  const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(local);
+  if (!match || !isCalendarDay(match[1])) return null;
+  const asUtc = Date.parse(`${match[1]}T${match[2]}:${match[3]}:00Z`);
+  const guess = asUtc - zoneOffsetMs(asUtc, timeZone);
+  return new Date(asUtc - zoneOffsetMs(guess, timeZone));
+}
+
+/** `instant` as wall-clock "YYYY-MM-DDTHH:mm" in `timeZone` (for a datetime-local input). */
+export function localDateTime(instant: Date, timeZone: string): string {
+  const shifted = new Date(Math.floor(instant.getTime() / 60000) * 60000 + zoneOffsetMs(instant.getTime(), timeZone));
+  return shifted.toISOString().slice(0, 16);
+}
+
 /** The last millisecond of calendar day `day` in `timeZone`. */
 export function zonedDayEnd(day: string, timeZone: string): Date {
   return new Date(zonedDayStart(addDays(day, 1), timeZone).getTime() - 1);

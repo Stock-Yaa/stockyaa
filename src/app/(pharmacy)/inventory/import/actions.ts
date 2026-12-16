@@ -4,7 +4,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { categories, products } from "@/db/schema";
+import { LEGAL_CLASSES, categories, productLegalClasses, products } from "@/db/schema";
+import { todayInTimezone } from "@/lib/dates";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom } from "@/lib/action";
@@ -86,6 +87,10 @@ const rowSchema = z.object({
   category: optionalText(100),
   // Set only for an unclear requires_prescription cell, until the user confirms the box.
   prescriptionText: z.never({ error: "bulkImport.unclearPrescription" }).optional(),
+  legalClass: z.preprocess(
+    (v) => (v === undefined || v === null || (typeof v === "string" && v.trim() === "") ? "unclassified" : v),
+    z.enum(LEGAL_CLASSES, { error: "legalClass.importInvalid" }),
+  ),
 });
 
 export type ImportResult = {
@@ -132,7 +137,10 @@ export async function importProducts(items: unknown, branchId: unknown): Promise
     }
     const row = parsed.data;
     const nameKey = sameProductKey(row.name, row.strength);
-    if (takenNames.has(nameKey)) {
+    // Only an admin sets legal classes, here as in the product form.
+    if (row.legalClass !== "unclassified" && user.role !== "admin") {
+      rowErrors[index] = { legalClass: t("legalClass.importAdminOnly") };
+    } else if (takenNames.has(nameKey)) {
       rowErrors[index] = { name: t("bulkImport.duplicateProduct") };
     } else if (row.barcode && takenBarcodes.has(row.barcode)) {
       rowErrors[index] = { barcode: t("bulkImport.duplicateBarcode") };
@@ -203,6 +211,21 @@ export async function importProducts(items: unknown, branchId: unknown): Promise
           costPrice: row.costPrice,
           reorderLevel: row.reorderLevel,
           requiresPrescription: row.requiresPrescription,
+          legalClass: row.legalClass,
+        })),
+      );
+    }
+    // A class given in the file starts today, with a history row like any other change.
+    const classed = records.filter(({ row }) => row.legalClass !== "unclassified");
+    const today = todayInTimezone(pharmacy.timezone);
+    for (let i = 0; i < classed.length; i += 200) {
+      await tx.insert(productLegalClasses).values(
+        classed.slice(i, i + 200).map(({ id, row }) => ({
+          pharmacyId: pharmacy.id,
+          productId: id,
+          legalClass: row.legalClass,
+          validFrom: today,
+          setBy: user.id,
         })),
       );
     }

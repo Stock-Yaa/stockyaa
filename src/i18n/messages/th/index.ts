@@ -32,6 +32,17 @@ import taxReceipt from "./taxReceipt";
 import drugDb from "./drugDb";
 import drugLabel from "./drugLabel";
 import dispensing from "./dispensing";
+import legalClass from "./legalClass";
+import commission from "./commission";
+import timeClock from "./timeClock";
+import duty from "./duty";
+import registers from "./registers";
+import staff from "./staff";
+import staffSettings from "./staffSettings";
+import saleLimits from "./saleLimits";
+import roster from "./roster";
+import leave from "./leave";
+import payroll from "./payroll";
 
 const messages = {
   common,
@@ -68,6 +79,17 @@ const messages = {
   drugDb,
   drugLabel,
   dispensing,
+  legalClass,
+  commission,
+  timeClock,
+  duty,
+  registers,
+  staff,
+  staffSettings,
+  saleLimits,
+  roster,
+  leave,
+  payroll,
 };
 
 export default messages;

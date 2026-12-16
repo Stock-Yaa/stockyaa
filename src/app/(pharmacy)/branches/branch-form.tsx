@@ -78,6 +78,14 @@ export function BranchFormButton({
             <Textarea id="branch-address" name="address" defaultValue={branch?.address ?? ""} />
           </Field>
           <Field
+            label={t("branches.licenseNumber")}
+            htmlFor="branch-license"
+            error={errors.licenseNumber}
+            hint={t("branches.licenseNumberHint")}
+          >
+            <Input id="branch-license" name="licenseNumber" maxLength={100} defaultValue={branch?.licenseNumber ?? ""} />
+          </Field>
+          <Field
             label={t("taxReceipt.sellerBranchCode")}
             htmlFor="branch-tax-code"
             error={errors.taxBranchCode}

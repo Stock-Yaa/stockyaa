@@ -3,13 +3,15 @@
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
-import { saleItems, sales, taxInvoices } from "@/db/schema";
+import { salePrescriptions, saleItems, sales, taxInvoices } from "@/db/schema";
 import { createTranslator, getMessages, type MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { lockShiftForCash } from "@/lib/cash-drawer";
+import { writeRefundEntries } from "@/lib/registers";
+import { StorageNotConfiguredError, deleteFile, putFile } from "@/lib/storage";
 import { addBatch, changeBatchQuantity } from "@/lib/stock";
 import { now } from "@/lib/time";
 import { todayInTimezone } from "@/lib/dates";
@@ -80,9 +82,11 @@ export async function refundSale(
     if (sale.paymentMethod === "cash" && !shift) return "drawer";
 
     const items = await tx.select().from(saleItems).where(eq(saleItems.saleId, sale.id));
+    // Units of each batch once the stock is back, for the registers' balance.
+    const balances = new Map<string, number>();
     for (const item of items) {
       if (item.batchId) {
-        await changeBatchQuantity(tx, {
+        const batch = await changeBatchQuantity(tx, {
           pharmacyId: pharmacy.id,
           branchId: sale.branchId,
           batchId: item.batchId,
@@ -91,6 +95,7 @@ export async function refundSale(
           referenceId: sale.id,
           userId: user.id,
         });
+        balances.set(batch.id, batch.quantity);
       } else {
         // The batch has been deleted since the sale: bring the units back as
         // a new batch, in the sale's branch, at the cost they were sold from.
@@ -107,6 +112,13 @@ export async function refundSale(
       }
     }
 
+    // The ข.ย.10 / 11 / 12 entries of the sale are reversed, never removed.
+    await writeRefundEntries(tx, {
+      pharmacyId: pharmacy.id,
+      saleId: sale.id,
+      day: todayInTimezone(pharmacy.timezone),
+      balances,
+    });
     await tx
       .update(sales)
       .set({
@@ -196,4 +208,58 @@ export async function issueTaxReceipt(formData: FormData): Promise<ActionState> 
   revalidatePath(`/sales/${saleId}`);
   revalidatePath("/customers", "layout");
   return { ok: true, message: t("taxReceipt.issued") };
+}
+
+// Photos are shrunk in the browser first; this is the most the server takes.
+const MAX_PHOTO_BYTES = 1_500_000;
+const PHOTO_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+/**
+ * Stores a photo of the prescription of a sale made on prescription (one per
+ * sale; a new photo replaces the old one). Only sales of the current branch.
+ */
+export async function uploadPrescriptionPhoto(formData: FormData): Promise<ActionState> {
+  const { pharmacy, branch } = await requirePharmacy();
+  const t = await getT();
+  const saleId = requiredId.safeParse(formData.get("saleId"));
+  if (!saleId.success) return { ok: false, message: t("common.notFound") };
+  const photo = formData.get("photo");
+  if (!(photo instanceof File) || photo.size === 0) return { ok: false, message: t("products.photoMissing") };
+  const extension = PHOTO_TYPES[photo.type];
+  if (!extension || photo.size > MAX_PHOTO_BYTES) return { ok: false, message: t("products.photoInvalid") };
+
+  const db = await getDb();
+  const [rx] = await db
+    .select({ id: salePrescriptions.id, imagePath: salePrescriptions.imagePath })
+    .from(salePrescriptions)
+    .innerJoin(sales, eq(sales.id, salePrescriptions.saleId))
+    .where(
+      and(
+        eq(salePrescriptions.saleId, saleId.data),
+        eq(salePrescriptions.pharmacyId, pharmacy.id),
+        eq(sales.pharmacyId, pharmacy.id),
+        eq(sales.branchId, branch.id),
+      ),
+    )
+    .limit(1);
+  if (!rx) return { ok: false, message: t("common.notFound") };
+
+  const path = `${pharmacy.id}/prescriptions/${saleId.data}/${crypto.randomUUID()}.${extension}`;
+  try {
+    await putFile(path, new Uint8Array(await photo.arrayBuffer()), photo.type);
+  } catch (error) {
+    if (error instanceof StorageNotConfiguredError) return { ok: false, message: t("cashDrawer.storageMissing") };
+    console.error(error);
+    return { ok: false, message: t("products.photoUploadFailed") };
+  }
+  await db.update(salePrescriptions).set({ imagePath: path }).where(eq(salePrescriptions.id, rx.id));
+  if (rx.imagePath) {
+    try {
+      await deleteFile(rx.imagePath);
+    } catch (error) {
+      console.error("Could not delete", rx.imagePath, error);
+    }
+  }
+  revalidatePath(`/sales/${saleId.data}`);
+  return { ok: true, message: t("registers.photoAdded") };
 }

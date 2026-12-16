@@ -20,6 +20,7 @@ import {
 } from "@/lib/invoice-number";
 import { NUMBER_SERIES, previewNumber, resyncCounters, type NumberSeries } from "@/lib/numbering";
 import { round2 } from "@/lib/utils";
+import { parseFormWords } from "@/lib/legal-class";
 import {
   checkbox,
   formToObject,
@@ -290,4 +291,25 @@ export async function updateLabelSettings(formData: FormData): Promise<ActionSta
 
   revalidatePath("/settings");
   return { ok: true, message: t("common.updated") };
+}
+
+/** Updates the words that make a dosage form "liquid" for the regulatory flags. Pharmacy admins only. */
+export async function updateLiquidDosageForms(formData: FormData): Promise<ActionState> {
+  const { user, pharmacy } = await requirePharmacy();
+  const t = await getT();
+  if (user.role !== "admin") return { ok: false, message: t("settings.adminOnly") };
+
+  const text = formData.get("liquidDosageForms");
+  const words = typeof text === "string" ? parseFormWords(text) : [];
+  if (words.length === 0) {
+    return { ok: false, fieldErrors: { liquidDosageForms: t("legalClass.liquidFormsRequired") } };
+  }
+  if (words.length > 100 || words.some((w) => w.length > 100)) {
+    return { ok: false, fieldErrors: { liquidDosageForms: t("common.tooLong") } };
+  }
+  const db = await getDb();
+  await db.update(pharmacies).set({ liquidDosageForms: words }).where(eq(pharmacies.id, pharmacy.id));
+  revalidatePath("/settings");
+  revalidatePath("/products");
+  return { ok: true, message: t("legalClass.liquidFormsSaved") };
 }

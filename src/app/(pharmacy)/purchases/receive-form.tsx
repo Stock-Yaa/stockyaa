@@ -17,6 +17,9 @@ type ReceiveLine = {
   quantity: number;
   batchNumber: string | null;
   expiryDate: string | null;
+  manufacturer: string | null;
+  /** Drugs need a lot number and an expiry date. */
+  isDrug: boolean;
 };
 
 /**
@@ -57,14 +60,15 @@ export function ReceivePurchaseButton({
             {lines.map((line) => {
               const batchField = `batchNumber.${line.id}`;
               const expiryField = `expiryDate.${line.id}`;
+              const manufacturerField = `manufacturer.${line.id}`;
               return (
                 <div
                   key={line.id}
                   role="group"
                   aria-label={line.productName}
-                  className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2"
+                  className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-3"
                 >
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-3">
                     <p className="font-medium">{line.productName}</p>
                     <p className="text-sm text-muted-foreground">
                       {t("purchases.quantityOrdered", {
@@ -77,11 +81,13 @@ export function ReceivePurchaseButton({
                     label={t("purchases.batchNumber")}
                     htmlFor={batchField}
                     error={errors[batchField]}
+                    required={line.isDrug}
                   >
                     <Input
                       id={batchField}
                       name={batchField}
                       maxLength={100}
+                      required={line.isDrug}
                       defaultValue={line.batchNumber ?? ""}
                     />
                   </Field>
@@ -89,12 +95,26 @@ export function ReceivePurchaseButton({
                     label={t("purchases.expiryDate")}
                     htmlFor={expiryField}
                     error={errors[expiryField]}
+                    required={line.isDrug}
                   >
                     <Input
                       id={expiryField}
                       name={expiryField}
                       type="date"
                       defaultValue={line.expiryDate ?? ""}
+                      required={line.isDrug}
+                    />
+                  </Field>
+                  <Field
+                    label={t("purchases.manufacturer")}
+                    htmlFor={manufacturerField}
+                    error={errors[manufacturerField]}
+                  >
+                    <Input
+                      id={manufacturerField}
+                      name={manufacturerField}
+                      maxLength={200}
+                      defaultValue={line.manufacturer ?? ""}
                     />
                   </Field>
                 </div>

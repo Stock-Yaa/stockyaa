@@ -20,6 +20,8 @@ import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { branchChanged, canSwitchBranch } from "@/lib/active-branch";
 import { requirePharmacy, type SessionUser } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
+import { transferSource } from "@/lib/register-rules";
+import { writeReceiptEntries, type ReceivedLine } from "@/lib/registers";
 import {
   InsufficientStockError,
   addBatch,
@@ -207,12 +209,18 @@ export async function receiveTransfer(id: string): Promise<ActionState> {
     if (transfer === "closed") return "transfers.notInTransit";
     if (!worksIn(user, branch, transfer.toBranchId)) return "transfers.notAllowedReceive";
 
+    // The manufacturer comes from the sending branch's batch, when it still exists.
     const items = await tx
-      .select()
+      .select({ item: stockTransferItems, manufacturer: batches.manufacturer })
       .from(stockTransferItems)
+      .leftJoin(
+        batches,
+        and(eq(batches.id, stockTransferItems.sourceBatchId), eq(batches.pharmacyId, pharmacy.id)),
+      )
       .where(eq(stockTransferItems.transferId, transfer.id));
-    for (const item of items) {
-      await addBatch(tx, {
+    const received: ReceivedLine[] = [];
+    for (const { item, manufacturer } of items) {
+      const batch = await addBatch(tx, {
         pharmacyId: pharmacy.id,
         branchId: transfer.toBranchId,
         productId: item.productId,
@@ -220,11 +228,35 @@ export async function receiveTransfer(id: string): Promise<ActionState> {
         costPrice: item.costPrice,
         batchNumber: item.batchNumber,
         expiryDate: item.expiryDate,
+        manufacturer,
         type: "transfer_in",
         referenceId: transfer.id,
         userId: user.id,
       });
+      received.push({
+        sourceId: item.id,
+        productId: item.productId,
+        quantity: item.quantity,
+        batchId: batch.id,
+        batchNumber: item.batchNumber,
+        manufacturer,
+      });
     }
+    // ข.ย.9 of the receiving branch: drugs that arrived from another branch.
+    const [from] = await tx
+      .select({ name: branches.name })
+      .from(branches)
+      .where(and(eq(branches.id, transfer.fromBranchId), eq(branches.pharmacyId, pharmacy.id)));
+    await writeReceiptEntries(tx, {
+      pharmacyId: pharmacy.id,
+      branchId: transfer.toBranchId,
+      day: todayInTimezone(pharmacy.timezone),
+      sourceType: "transfer_item",
+      documentId: transfer.id,
+      documentNo: transfer.reference,
+      counterpartyName: transferSource(from?.name ?? ""),
+      lines: received,
+    });
     await tx
       .update(stockTransfers)
       .set({ status: "received", closedBy: user.id, closedAt: new Date() })

@@ -131,6 +131,28 @@ const inventory = {
   byBranchTotal: "Total",
   byBranchEmpty: "No products yet",
   byBranchLegend: "Red: out of stock. Amber: at or below the reorder level.",
+
+  // Batch details (drug registers)
+  manufacturer: "Manufacturer / importer",
+  manufacturerHint: "As printed on the box. Shown on the ข.ย.10 and ข.ย.11 registers.",
+  batchRequired: "Drugs need a batch number.",
+  expiryRequired: "Drugs need an expiry date.",
+  batchesToComplete: "Batches to complete",
+  batchesToCompleteDescription: "Drug batches with stock but no batch number or expiry date, usually opening stock. Copy the details from the box. Until then their sales show the lot as \"not specified\" in the registers.",
+  batchesSearchPlaceholder: "Search product, barcode or batch",
+  batchesToCompleteCount: "{count} batches to complete",
+  batchesAllComplete: "Every drug batch is complete",
+  batchesAllCompleteHint: "All drug batches with stock have a batch number and an expiry date.",
+  batchesToCompleteBanner: "{count} drug batches have no batch number or expiry date.",
+  batchesToCompleteBannerHint: "Copy them from the box so the registers are complete.",
+  batchesToCompleteOpen: "Complete batches",
+  completeBatch: "Complete",
+  batchCompleted: "Batch details saved.",
+  batchAlreadyComplete: "This batch already has a batch number and an expiry date.",
+  batchCompletedReason: "Batch details completed",
+  missing: "Missing",
+  source: "Received from",
+  openingStock: "Opening stock",
 };
 
 export default inventory;

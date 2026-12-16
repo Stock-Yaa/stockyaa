@@ -11,6 +11,7 @@ import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { canSwitchBranch } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
+import { endDuty } from "@/lib/pharmacist-duty";
 import { planLimits } from "@/lib/branches";
 import { isUniqueViolation } from "@/lib/db-error";
 import { hashPin, pinField } from "@/lib/pin";
@@ -180,6 +181,10 @@ export async function saveUser(formData: FormData): Promise<ActionState> {
       }
       // A password typed on the edit form is ignored: resetting has its own dialog.
       await tx.update(users).set({ name, email, role, branchId, pharmacistLicense }).where(eq(users.id, id));
+      // Without a licence number they are no longer a pharmacist on duty.
+      if (!pharmacistLicense?.trim()) {
+        await endDuty(tx, { pharmacyId: pharmacy.id, userId: id, how: "license", by: me.id });
+      }
       return null;
     });
     if (refusal === "users.branchRequired") {
@@ -294,6 +299,9 @@ export async function setUserActive(userId: string, isActive: boolean): Promise<
       if (!branch?.isActive) return "users.branchRequired";
     }
     await tx.update(users).set({ isActive: active }).where(eq(users.id, targetId));
+    if (!active) {
+      await endDuty(tx, { pharmacyId: pharmacy.id, userId: targetId, how: "manager", by: me.id });
+    }
     return null;
   });
   if (refusal) return { ok: false, message: t(refusal) };

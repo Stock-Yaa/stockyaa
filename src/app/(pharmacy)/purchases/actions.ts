@@ -19,6 +19,8 @@ import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
 import { branchScope, inScope } from "@/lib/branches";
+import { batchDrugInfo, missingBatchDetails } from "@/lib/batch-details";
+import { writeReceiptEntries, type ReceivedLine } from "@/lib/registers";
 import { addBatch, nextPurchaseReference } from "@/lib/stock";
 import { round2 } from "@/lib/utils";
 import {
@@ -38,6 +40,7 @@ const MAX_QUANTITY = 1_000_000;
 const MAX_MONEY = 9_999_999_999.99;
 
 const batchNumberField = optionalText(100);
+const manufacturerField = optionalText(200);
 
 const itemSchema = z.object({
   productId: requiredId,
@@ -45,6 +48,7 @@ const itemSchema = z.object({
   costPrice: nonNegativeNumber.refine((value) => value <= MAX_MONEY, "common.invalidNumber"),
   batchNumber: batchNumberField,
   expiryDate: optionalDate,
+  manufacturer: manufacturerField,
 });
 
 /** The line items arrive as a JSON string in a hidden field. */
@@ -74,7 +78,13 @@ const purchaseSchema = z.object({
 const receiveLineSchema = z.object({
   batchNumber: batchNumberField,
   expiryDate: optionalDate,
+  manufacturer: manufacturerField,
 });
+
+const MISSING_KEY = {
+  batchNumber: "purchases.batchRequired",
+  expiryDate: "purchases.expiryRequired",
+} as const;
 
 /**
  * Creates a purchase for the current branch with its line items and opens its
@@ -103,15 +113,17 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
 
   const db = await getDb();
 
+  let supplierName: string | null = null;
   if (supplierId) {
     const [supplier] = await db
-      .select({ id: suppliers.id })
+      .select({ id: suppliers.id, name: suppliers.name })
       .from(suppliers)
       .where(and(eq(suppliers.id, supplierId), eq(suppliers.pharmacyId, pharmacy.id)))
       .limit(1);
     if (!supplier) {
       return { ok: false, fieldErrors: { supplierId: t("purchases.invalidSupplier") } };
     }
+    supplierName = supplier.name;
   }
 
   // Every product must be an active product of this pharmacy.
@@ -126,13 +138,24 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
       ),
     );
   const availableIds = new Set(available.map((product) => product.id));
+  const drugInfo = await batchDrugInfo(db, pharmacy.id, [...availableIds]);
   const fieldErrors: Record<string, string> = {};
   items.forEach((item, index) => {
     if (!availableIds.has(item.productId)) {
       fieldErrors[`items.${index}.productId`] = t("purchases.invalidProduct");
+      return;
+    }
+    // Drugs need a lot number and an expiry date once they go into stock.
+    if (!receiveNow) return;
+    for (const name of missingBatchDetails(drugInfo.get(item.productId)?.isDrug ?? true, item)) {
+      fieldErrors[`items.${index}.${name}`] = t(MISSING_KEY[name]);
     }
   });
   if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
+  // A blank manufacturer falls back to the product's (TMT first).
+  for (const item of items) {
+    item.manufacturer ??= drugInfo.get(item.productId)?.manufacturer ?? null;
+  }
 
   const purchaseId = await db.transaction(async (tx) => {
     const reference = await nextPurchaseReference(tx, pharmacy.id, todayInTimezone(pharmacy.timezone), branch.id);
@@ -151,12 +174,15 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
         userId: user.id,
       })
       .returning({ id: purchases.id });
-    await tx
+    // RETURNING keeps the order of the rows inserted.
+    const inserted = await tx
       .insert(purchaseItems)
-      .values(items.map((item) => ({ ...item, purchaseId: purchase.id })));
+      .values(items.map((item) => ({ ...item, purchaseId: purchase.id })))
+      .returning({ id: purchaseItems.id });
     if (receiveNow) {
-      for (const item of items) {
-        await addBatch(tx, {
+      const received: ReceivedLine[] = [];
+      for (const [index, item] of items.entries()) {
+        const batch = await addBatch(tx, {
           ...item,
           pharmacyId: pharmacy.id,
           branchId: branch.id,
@@ -164,7 +190,19 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
           type: "purchase",
           userId: user.id,
         });
+        received.push({ ...item, sourceId: inserted[index].id, batchId: batch.id });
       }
+      // ข.ย.9: one entry per drug line.
+      await writeReceiptEntries(tx, {
+        pharmacyId: pharmacy.id,
+        branchId: branch.id,
+        day: todayInTimezone(pharmacy.timezone),
+        sourceType: "purchase_item",
+        documentId: purchase.id,
+        documentNo: supplierInvoice ?? reference,
+        counterpartyName: supplierName,
+        lines: received,
+      });
     }
     return purchase.id;
   });
@@ -193,7 +231,14 @@ export async function receivePurchase(formData: FormData): Promise<ActionState> 
     // Lock the purchase so two receives cannot both see it as "ordered".
     // Another branch's purchase is not found.
     const [purchase] = await tx
-      .select({ id: purchases.id, status: purchases.status, branchId: purchases.branchId })
+      .select({
+        id: purchases.id,
+        status: purchases.status,
+        branchId: purchases.branchId,
+        reference: purchases.reference,
+        supplierInvoice: purchases.supplierInvoice,
+        supplierId: purchases.supplierId,
+      })
       .from(purchases)
       .where(and(eq(purchases.id, purchaseId.data), inScope(purchases, branchScope(branch))))
       .for("update");
@@ -204,20 +249,36 @@ export async function receivePurchase(formData: FormData): Promise<ActionState> 
       .select()
       .from(purchaseItems)
       .where(eq(purchaseItems.purchaseId, purchase.id));
+    const drugInfo = await batchDrugInfo(
+      tx,
+      pharmacy.id,
+      items.map((item) => item.productId),
+    );
 
     // Validate every line before anything is written.
     const fieldErrors: Record<string, string> = {};
     const lines: (z.infer<typeof receiveLineSchema> & { item: PurchaseItem })[] = [];
     for (const item of items) {
       // A field missing from the form keeps what was entered on the order.
-      const field = (name: "batchNumber" | "expiryDate") =>
+      const field = (name: "batchNumber" | "expiryDate" | "manufacturer") =>
         formData.has(`${name}.${item.id}`) ? formData.get(`${name}.${item.id}`) : item[name];
       const parsed = receiveLineSchema.safeParse({
         batchNumber: field("batchNumber"),
         expiryDate: field("expiryDate"),
+        manufacturer: field("manufacturer"),
       });
       if (parsed.success) {
-        lines.push({ item, ...parsed.data });
+        // Drugs need a lot number and an expiry date once they go into stock.
+        const info = drugInfo.get(item.productId);
+        const missing = missingBatchDetails(info?.isDrug ?? true, parsed.data);
+        for (const name of missing) fieldErrors[`${name}.${item.id}`] = t(MISSING_KEY[name]);
+        if (missing.length === 0) {
+          lines.push({
+            item,
+            ...parsed.data,
+            manufacturer: parsed.data.manufacturer ?? info?.manufacturer ?? null,
+          });
+        }
         continue;
       }
       const errors = fieldErrorsFrom(parsed.error, (m) => t(m as MessageKey));
@@ -227,12 +288,13 @@ export async function receivePurchase(formData: FormData): Promise<ActionState> 
     }
     if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
 
-    for (const { item, batchNumber, expiryDate } of lines) {
+    const received: ReceivedLine[] = [];
+    for (const { item, batchNumber, expiryDate, manufacturer } of lines) {
       await tx
         .update(purchaseItems)
-        .set({ batchNumber, expiryDate })
+        .set({ batchNumber, expiryDate, manufacturer })
         .where(eq(purchaseItems.id, item.id));
-      await addBatch(tx, {
+      const batch = await addBatch(tx, {
         pharmacyId: pharmacy.id,
         branchId: purchase.branchId,
         productId: item.productId,
@@ -240,11 +302,37 @@ export async function receivePurchase(formData: FormData): Promise<ActionState> 
         costPrice: item.costPrice,
         batchNumber,
         expiryDate,
+        manufacturer,
         purchaseId: purchase.id,
         type: "purchase",
         userId: user.id,
       });
+      received.push({
+        sourceId: item.id,
+        productId: item.productId,
+        quantity: item.quantity,
+        batchId: batch.id,
+        batchNumber,
+        manufacturer,
+      });
     }
+    // ข.ย.9: one entry per drug line.
+    const [supplier] = purchase.supplierId
+      ? await tx
+          .select({ name: suppliers.name })
+          .from(suppliers)
+          .where(and(eq(suppliers.id, purchase.supplierId), eq(suppliers.pharmacyId, pharmacy.id)))
+      : [];
+    await writeReceiptEntries(tx, {
+      pharmacyId: pharmacy.id,
+      branchId: purchase.branchId,
+      day: todayInTimezone(pharmacy.timezone),
+      sourceType: "purchase_item",
+      documentId: purchase.id,
+      documentNo: purchase.supplierInvoice ?? purchase.reference,
+      counterpartyName: supplier?.name ?? null,
+      lines: received,
+    });
     await tx
       .update(purchases)
       .set({ status: "received", receivedAt: new Date() })

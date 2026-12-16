@@ -37,6 +37,7 @@ export function createFormat(
     year: "2-digit",
     timeZone: "UTC",
   });
+  const monthLongFmt = new Intl.DateTimeFormat(tag, { month: "long", year: "numeric", timeZone: "UTC" });
   const timeFmt = new Intl.DateTimeFormat(tag, { timeStyle: "short", timeZone });
   const dateTimeFmt = new Intl.DateTimeFormat(tag, {
     dateStyle: "medium",
@@ -60,6 +61,8 @@ export function createFormat(
     dayShort: (value: string) => shortFmt.format(new Date(`${value}T00:00:00Z`)),
     /** A calendar month written as YYYY-MM, e.g. "Oct 26". */
     month: (value: string) => monthFmt.format(new Date(`${value}-01T00:00:00Z`)),
+    /** A calendar month written as YYYY-MM, in full, e.g. "October 2026". */
+    monthLong: (value: string) => monthLongFmt.format(new Date(`${value}-01T00:00:00Z`)),
     /** Time of day of an instant, in the time zone. */
     time: (value: Date | string) => timeFmt.format(new Date(value)),
     dateTime: (value: Date | string | null | undefined) =>

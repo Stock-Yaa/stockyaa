@@ -148,6 +148,69 @@
       "when": 1796055836007,
       "tag": "0020_careful_demogoblin",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797080171039,
+      "tag": "0021_legal_class",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797082603987,
+      "tag": "0022_commission",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797083366025,
+      "tag": "0023_staff_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797154131005,
+      "tag": "0024_batch_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797155553933,
+      "tag": "0025_pharmacist_duty",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797162165255,
+      "tag": "0026_registers",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797165537394,
+      "tag": "0027_sale_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797167641995,
+      "tag": "0028_roster",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797260442474,
+      "tag": "0029_payroll",
+      "breakpoints": true
     }
   ]
 }

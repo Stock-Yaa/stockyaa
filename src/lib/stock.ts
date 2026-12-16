@@ -80,6 +80,7 @@ export async function addBatch(
     costPrice: number;
     batchNumber?: string | null;
     expiryDate?: string | null;
+    manufacturer?: string | null;
     purchaseId?: string | null;
     type: MovementType;
     reason?: string | null;
@@ -98,6 +99,7 @@ export async function addBatch(
       costPrice: input.costPrice,
       batchNumber: input.batchNumber || null,
       expiryDate: input.expiryDate || null,
+      manufacturer: input.manufacturer?.trim() || null,
       purchaseId: input.purchaseId ?? null,
     })
     .returning();
@@ -122,6 +124,9 @@ export type TakenFromBatch = {
   costPrice: number;
   batchNumber: string | null;
   expiryDate: string | null;
+  manufacturer: string | null;
+  /** Units left in the batch after this deduction. */
+  remaining: number;
 };
 
 /**
@@ -189,6 +194,8 @@ export async function deductStockFefo(
       costPrice: batch.costPrice,
       batchNumber: batch.batchNumber,
       expiryDate: batch.expiryDate,
+      manufacturer: batch.manufacturer,
+      remaining: batch.quantity - take,
     });
   }
   return taken;

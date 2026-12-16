@@ -6,10 +6,16 @@ import { requirePharmacy } from "@/lib/auth";
 import { branchScope } from "@/lib/branches";
 import { getDrawerState, payoutCategories } from "@/lib/cash-drawer";
 import { mainPhotos } from "@/lib/product-images";
-import { addDays, todayInTimezone } from "@/lib/dates";
+import { addDays, todayInTimezone, zonedDayStart } from "@/lib/dates";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
 import { getNextExpiry, getSellableStock } from "@/lib/stock";
+import { dutyState, isPharmacist } from "@/lib/pharmacist-duty";
+import { limitFormOf, productFlags } from "@/lib/legal-class";
+import { activeLimitRules } from "@/lib/sale-limit-rules";
+import { LIMIT_FLAGS } from "@/lib/sale-limits";
+import { clockPeople } from "@/lib/time-clock";
+import { PinClockButton } from "../staff/time/time-forms";
 import { DrawerBar } from "./drawer-bar";
 import { PosTerminal } from "./pos-terminal";
 
@@ -36,6 +42,9 @@ export default async function PosPage() {
         memberDiscount: products.memberDiscount,
         staffDiscount: products.staffDiscount,
         requiresPrescription: products.requiresPrescription,
+        legalClass: products.legalClass,
+        piecesPerUnit: products.piecesPerUnit,
+        packVolumeMl: products.packVolumeMl,
         categoryId: products.categoryId,
       })
       .from(products)
@@ -92,8 +101,53 @@ export default async function PosPage() {
     t("cashDrawer.payOut_other"),
   ]);
 
+  // Clock in / out at the till with a PIN (Module 4 time clock).
+  const clock = await clockPeople(db, pharmacy.id, branch, today);
+  const duty = await dutyState(db, pharmacy, branch.id);
+  // ข.ย.11 lines need the buyer's name: the till needs each product's flag.
+  const flags = await productFlags(
+    db,
+    pharmacy.id,
+    productRows.map((p) => p.id),
+    pharmacy.liquidDosageForms,
+  );
+  // Pharmacists who may allow a specially controlled drug without a prescription.
+  const rxPharmacists = (
+    await db
+      .select({
+        id: users.id,
+        name: users.name,
+        pharmacistLicense: users.pharmacistLicense,
+        hasPin: sql<boolean>`${users.pinHash} is not null`,
+      })
+      .from(users)
+      .where(
+        and(
+          eq(users.pharmacyId, pharmacy.id),
+          eq(users.isActive, true),
+          or(eq(users.role, "admin"), eq(users.branchId, branch.id)),
+        ),
+      )
+      .orderBy(asc(users.name))
+  )
+    .filter(isPharmacist)
+    .map(({ id, name, hasPin }) => ({ id, name, hasPin }));
+  const todayStart = zonedDayStart(today, pharmacy.timezone);
+  // The legal sale limits: the till warns while the cart is built (the server checks again).
+  const limitRules = await activeLimitRules(db);
+
   return (
     <>
+    <div className="mb-2 flex justify-end">
+      <PinClockButton
+        people={clock.map((p) => ({
+          key: p.key,
+          name: p.name,
+          hasPin: p.hasPin,
+          inSince: p.inSince && p.inSince >= todayStart ? p.inSince.toISOString() : null,
+        }))}
+      />
+    </div>
     <DrawerBar
       state={drawer}
       managers={managers}
@@ -104,10 +158,16 @@ export default async function PosPage() {
     />
     <PosTerminal
       cashShiftId={cashShiftId}
+      duty={duty}
+      rxPharmacists={rxPharmacists}
+      limitRules={limitRules}
       products={productRows.map((p) => {
         const expiry = nextExpiry.get(p.id) ?? null;
         return {
           ...p,
+          ky11: flags.get(p.id)?.flags.includes("ky11") ?? false,
+          limitFlags: (flags.get(p.id)?.flags ?? []).filter((flag) => LIMIT_FLAGS.includes(flag)),
+          limitForm: limitFormOf(flags.get(p.id)?.dosageForm, p.packVolumeMl, pharmacy.liquidDosageForms),
           stock: stock.get(p.id) ?? 0,
           photoId: photos.get(p.id) ?? null,
           nextExpiry: expiry,

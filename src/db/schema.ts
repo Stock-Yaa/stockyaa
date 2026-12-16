@@ -76,7 +76,78 @@ export const NOTIFICATION_TYPES = [
   "subscription_ending",
   "cash_review",
   "price_discount",
+  "unclassified_products",
+  "missed_clock_out",
+  "incomplete_batches",
+  "registers_unprinted",
+  "unapproved_overtime",
 ] as const;
+// Legal class of a product under the Thai Drug Act (Module 5). Every class
+// except non_drug is a "drug". Chosen by a person; TMT does not carry it.
+export const LEGAL_CLASSES = [
+  "household",
+  "packaged",
+  "dangerous",
+  "special_controlled",
+  "psychotropic",
+  "narcotic_3",
+  "non_drug",
+  "unclassified",
+] as const;
+// Regulatory flags on top of the class, worked out from a product's TMT
+// ingredients (regulatory_ingredient_flags) or set by hand per product.
+export const REGULATORY_FLAGS = [
+  "ky11",
+  "limit_tramadol",
+  "limit_dxm",
+  "limit_antihistamine_liquid",
+] as const;
+// Which dosage forms an ingredient rule covers: all, liquid forms only (the
+// pharmacy's liquid dosage form words) or solid forms only (tablets, capsules).
+export const FORM_GROUPS = ["any", "liquid", "solid"] as const;
+export const FLAG_OVERRIDE_MODES = ["add", "remove"] as const;
+// How staff commission is worked out (Module 4): each person's own sales, or
+// each branch's total sales as a pool split by the hours people worked.
+export const COMMISSION_METHODS = ["own_sales", "shop_split"] as const;
+// Module 4, phase B. Positions a person can hold (one person can hold several).
+export const STAFF_POSITIONS = ["pharmacist", "assistant", "cashier", "part_time"] as const;
+export const PAY_TYPES = ["monthly", "hourly"] as const;
+export const WHT_TYPES = ["none", "fixed", "percent"] as const;
+// Daily rate of a partial month: salary ÷ days in that month, or ÷ 30 (capped at the salary).
+export const DAILY_RATE_METHODS = ["calendar", "thirty"] as const;
+// Weekly day-off rule: at least N days off per week, or per month.
+export const DAY_OFF_PERIODS = ["week", "month"] as const;
+// How a time entry was made or closed: the person's own login, a PIN at the
+// shop's device, together with a cash drawer, by a manager, or closed by the app.
+export const CLOCK_SOURCES = ["self", "pin", "drawer", "manager", "auto"] as const;
+// Module 4, phase C. A rostered shift: normal hours, overtime planned ahead,
+// or work on the person's day off or a public holiday (paid at holiday rates).
+export const ROSTER_KINDS = ["normal", "planned_ot", "holiday"] as const;
+// Leave the employer must give by law (Thai Labour Protection Act), plus unpaid.
+export const LEAVE_KINDS = ["sick", "personal", "annual", "maternity", "paternity", "unpaid"] as const;
+// Module 4, phase D. A month's payroll: worked out live while it is a draft,
+// reviewed by a manager, then approved and locked by an admin (frozen).
+export const PAYROLL_STATUSES = ["draft", "reviewed", "locked"] as const;
+// Lines of a payslip. Additions, deductions and adjustments are entered by
+// hand; the rest is worked out (and stored when the month is locked).
+export const PAYROLL_LINE_KINDS = [
+  "base",
+  "unpaid_leave",
+  "hourly",
+  "paid_leave",
+  "ot",
+  "holiday",
+  "holiday_ot",
+  "commission",
+  "addition",
+  "deduction",
+  "adjustment",
+  "advance",
+  "sso",
+  "wht",
+  "sso_employer",
+] as const;
+export const MANUAL_LINE_KINDS = ["addition", "deduction", "adjustment"] as const;
 export const MOVEMENT_TYPES = [
   "opening",
   "purchase",
@@ -186,6 +257,12 @@ export const pharmacies = pgTable("pharmacies", {
   labelLogo: text("label_logo"),
   // The label template chosen by default; the pharmacist can change it per label.
   labelTemplate: text("label_template", { enum: LABEL_TEMPLATES }).notNull().default("standard"),
+  // Dosage form words that make a form "liquid" for the regulatory flags
+  // (matched case-insensitively as part of the TMT dosage form).
+  liquidDosageForms: text("liquid_dosage_forms")
+    .array()
+    .notNull()
+    .default(sql`'{syrup,elixir,linctus,oral solution,oral suspension,oral drops,oral liquid,oral emulsion,ยาน้ำ,ยาน้ำเชื่อม}'::text[]`),
   createdAt: createdAt(),
 });
 
@@ -208,6 +285,18 @@ export const branches = pgTable(
     taxBranchCode: text("tax_branch_code"),
     // Short code in document numbers when each branch has its own (e.g. SKV).
     code: text("code"),
+    // Shop-split commission: this percent of the branch's monthly sales is
+    // shared by its staff. null = the pharmacy's default commission percent.
+    shopCommissionPct: numeric("shop_commission_pct", { precision: 5, scale: 2, mode: "number" }),
+    // Module 5: refuse dangerous and specially controlled drugs at the POS
+    // while no pharmacist is on duty in the branch.
+    pharmacistLock: boolean("pharmacist_lock").notNull().default(true),
+    // Module 4 roster: a licensed pharmacist must be rostered in every opening
+    // hour. The owner may switch this off (after a warning).
+    requirePharmacist: boolean("require_pharmacist").notNull().default(true),
+    // Each branch holds its own drug-selling licence, printed on the ข.ย.
+    // registers (the pharmacy's licence number when empty).
+    licenseNumber: text("license_number"),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
   },
@@ -267,6 +356,673 @@ export const users = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_email_idx").on(t.email)],
+);
+
+/**
+ * A person on the pharmacy's payroll (Module 4). Linked to a user when they
+ * use the app; staff who never sign in (cleaner, delivery) have no user.
+ * Kept when the user is deleted, so payroll history keeps its name.
+ */
+export const staffProfiles = pgTable(
+  "staff_profiles",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    // Null for someone who does not use the app (cleaner, delivery).
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    // Percent of the person's own sales (ex VAT); null = the pharmacy default.
+    commissionPct: numeric("commission_pct", { precision: 5, scale: 2, mode: "number" }),
+    // Where someone without a login works (a user works in users.branch_id).
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    positions: text("positions").array().notNull().default(sql`'{}'::text[]`),
+    // Usual day off, 0 = Sunday … 6 = Saturday; null = none set.
+    weeklyDayOff: integer("weekly_day_off"),
+    inSso: boolean("in_sso").notNull().default(true),
+    whtType: text("wht_type", { enum: WHT_TYPES }).notNull().default("none"),
+    // Baht per month (fixed) or percent of gross (percent).
+    whtValue: numeric("wht_value", { precision: 12, scale: 2, mode: "number" }),
+    bankName: text("bank_name"),
+    bankAccount: text("bank_account"),
+    // Clock-in PIN of someone without a login (users keep theirs on users).
+    pinHash: text("pin_hash"),
+    pinFailures: integer("pin_failures").notNull().default(0),
+    pinLockedUntil: timestamp("pin_locked_until", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("staff_profiles_user_idx").on(t.userId),
+    index("staff_profiles_pharmacy_idx").on(t.pharmacyId),
+  ],
+);
+
+/**
+ * Periods of employment: someone who leaves and rejoins gets a new period.
+ * Both days count (end_date is the last day worked); null end = still employed.
+ */
+export const staffEmployments = pgTable(
+  "staff_employments",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("staff_employments_profile_idx").on(t.profileId, t.startDate)],
+);
+
+/**
+ * Pay at each date: a monthly salary or an hourly rate, from effective_from
+ * until the next row. Rows are added, never edited, so old payroll keeps its rate.
+ */
+export const salaryHistory = pgTable(
+  "salary_history",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    payType: text("pay_type", { enum: PAY_TYPES }).notNull(),
+    amount: money("amount").notNull(),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    setBy: uuid("set_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("salary_history_profile_day_idx").on(t.profileId, t.effectiveFrom)],
+);
+
+/**
+ * Actual hours (Module 4 time clock). Pay is based on these, not on the
+ * roster. An entry still open on a later day is a missed clock-out, which a
+ * manager fixes (and the fix goes into audit_log).
+ */
+export const timeEntries = pgTable(
+  "time_entries",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    clockIn: timestamp("clock_in", { withTimezone: true }).notNull(),
+    clockOut: timestamp("clock_out", { withTimezone: true }),
+    inSource: text("in_source", { enum: CLOCK_SOURCES }).notNull(),
+    outSource: text("out_source", { enum: CLOCK_SOURCES }),
+    // Unpaid break taken; null = the pharmacy's rule (1 h after 5 h of work).
+    breakMinutes: integer("break_minutes"),
+    note: text("note"),
+    // Extra time outside the roster a manager approved as paid overtime
+    // (null = not reviewed). Time inside a planned-OT shift needs no approval.
+    otApprovedMinutes: integer("ot_approved_minutes"),
+    otApprovedBy: uuid("ot_approved_by").references(() => users.id, { onDelete: "set null" }),
+    otApprovedAt: timestamp("ot_approved_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("time_entries_branch_in_idx").on(t.pharmacyId, t.branchId, t.clockIn),
+    index("time_entries_profile_in_idx").on(t.profileId, t.clockIn),
+    // A person is clocked in at most once at a time.
+    uniqueIndex("time_entries_one_open_idx")
+      .on(t.profileId)
+      .where(sql`${t.clockOut} is null`),
+  ],
+);
+
+// How a pharmacist's duty session ended: own PIN, clocking out, closed at the
+// start of the next day, ended by a manager, or the licence was removed.
+export const DUTY_END_REASONS = ["pin", "clock", "auto", "manager", "license"] as const;
+
+/**
+ * A pharmacist on duty in a branch (Module 5). Clocking in starts one and
+ * clocking out ends it; a pharmacist can also step out without clocking out.
+ * The branch is "covered" while at least one session started today is open.
+ */
+export const pharmacistSessions = pgTable(
+  "pharmacist_sessions",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedHow: text("ended_how", { enum: DUTY_END_REASONS }),
+    endedBy: uuid("ended_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("pharmacist_sessions_branch_idx").on(t.pharmacyId, t.branchId, t.startedAt),
+    // One open session per pharmacist and branch.
+    uniqueIndex("pharmacist_sessions_one_open_idx")
+      .on(t.userId, t.branchId)
+      .where(sql`${t.endedAt} is null`),
+  ],
+);
+
+/** Every switch of a branch's pharmacist lock: who, when, on or off. */
+export const pharmacistLockChanges = pgTable(
+  "pharmacist_lock_changes",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    switchedOn: boolean("switched_on").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("pharmacist_lock_changes_branch_idx").on(t.branchId, t.createdAt)],
+);
+
+// The drug registers a Thai pharmacy must keep (Module 5): ข.ย.9 purchases,
+// ข.ย.10 specially controlled drugs sold, ข.ย.11 listed dangerous drugs sold,
+// ข.ย.12 drugs sold on prescription.
+export const REGISTER_FORMS = ["ky9", "ky10", "ky11", "ky12"] as const;
+// What wrote a register entry.
+export const REGISTER_SOURCES = ["purchase_item", "transfer_item", "sale_item"] as const;
+
+/**
+ * One line of a ข.ย. register. Written in the same transaction as the
+ * purchase receipt, transfer or sale, and never edited or deleted: a refund
+ * adds a reversing entry with a negative quantity. Names and numbers are
+ * copied so renaming a product or supplier never changes a register. The
+ * only later change is marking the entry as checked (signedBy / signedAt),
+ * once.
+ */
+export const registerEntries = pgTable(
+  "register_entries",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    form: text("form", { enum: REGISTER_FORMS }).notNull(),
+    // Day of the purchase, sale or refund in the pharmacy's time zone.
+    entryDate: date("entry_date", { mode: "string" }).notNull(),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    productName: text("product_name").notNull(),
+    batchId: uuid("batch_id").references(() => batches.id, { onDelete: "set null" }),
+    batchNumber: text("batch_number"),
+    manufacturer: text("manufacturer"),
+    // Signed: a reversal is negative.
+    quantity: integer("quantity").notNull(),
+    unit: text("unit").notNull(),
+    // ข.ย.10 / 11: units of the lot left in the branch after this entry.
+    balanceAfter: integer("balance_after"),
+    // Supplier (ข.ย.9), buyer (ข.ย.10 / 11) or patient (ข.ย.12).
+    counterpartyName: text("counterparty_name"),
+    counterpartyAddress: text("counterparty_address"),
+    patientAge: text("patient_age"),
+    prescriberName: text("prescriber_name"),
+    prescriberAddress: text("prescriber_address"),
+    prescriberLicense: text("prescriber_license"),
+    sourceType: text("source_type", { enum: REGISTER_SOURCES }).notNull(),
+    sourceId: uuid("source_id").notNull(),
+    // The purchase, transfer or sale, and its number (supplier invoice for ข.ย.9).
+    documentId: uuid("document_id").notNull(),
+    documentNo: text("document_no"),
+    // Pharmacist on duty when a sale was made.
+    pharmacistId: uuid("pharmacist_id").references(() => users.id, { onDelete: "set null" }),
+    reversesEntryId: uuid("reverses_entry_id"),
+    signedBy: uuid("signed_by").references(() => users.id, { onDelete: "set null" }),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("register_entries_form_idx").on(t.pharmacyId, t.branchId, t.form, t.entryDate),
+    index("register_entries_lot_idx").on(t.productId, t.batchId),
+    index("register_entries_document_idx").on(t.documentId),
+    // An entry is written once per source line and form; a reversal once per entry.
+    uniqueIndex("register_entries_source_idx")
+      .on(t.form, t.sourceId)
+      .where(sql`${t.reversesEntryId} is null`),
+    uniqueIndex("register_entries_reverses_idx")
+      .on(t.reversesEntryId)
+      .where(sql`${t.reversesEntryId} is not null`),
+  ],
+);
+
+/** Prescriber and patient of a sale made on prescription (ข.ย.12). */
+export const salePrescriptions = pgTable(
+  "sale_prescriptions",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    saleId: uuid("sale_id")
+      .notNull()
+      .references(() => sales.id, { onDelete: "cascade" }),
+    prescriberName: text("prescriber_name").notNull(),
+    prescriberAddress: text("prescriber_address").notNull(),
+    prescriberLicense: text("prescriber_license"),
+    patientName: text("patient_name").notNull(),
+    patientAge: text("patient_age").notNull(),
+    patientAddress: text("patient_address").notNull(),
+    // Photo of the prescription in private storage.
+    imagePath: text("image_path"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("sale_prescriptions_sale_idx").on(t.saleId)],
+);
+
+/** A month of one register printed and signed by hand, per branch. */
+export const registerPrintMarks = pgTable(
+  "register_print_marks",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    form: text("form", { enum: REGISTER_FORMS }).notNull(),
+    // First day of the month (YYYY-MM-01).
+    month: date("month", { mode: "string" }).notNull(),
+    // The day it was signed on paper.
+    signedOn: date("signed_on", { mode: "string" }).notNull(),
+    markedBy: uuid("marked_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("register_print_marks_idx").on(t.branchId, t.form, t.month)],
+);
+
+/** Who changed what, for records that must be traceable (time entries, payroll). */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    entity: text("entity").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    action: text("action").notNull(),
+    before: jsonb("before").$type<Record<string, unknown>>(),
+    after: jsonb("after").$type<Record<string, unknown>>(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_log_entity_idx").on(t.pharmacyId, t.entity, t.entityId)],
+);
+
+/**
+ * Opening hours of a branch per weekday (0 = Sunday … 6 = Saturday), as wall
+ * clock "HH:MM" in the pharmacy's time zone. Both null = closed that day; a
+ * close at or before the open means after midnight. No row = closed.
+ */
+export const openingHours = pgTable(
+  "opening_hours",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    weekday: integer("weekday").notNull(),
+    opensAt: text("opens_at"),
+    closesAt: text("closes_at"),
+  },
+  (t) => [uniqueIndex("opening_hours_branch_day_idx").on(t.branchId, t.weekday)],
+);
+
+/** Special hours on one date (a holiday, a stocktake): they replace the weekday's. */
+export const openingHourDates = pgTable(
+  "opening_hour_dates",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    // Both null = closed that day.
+    opensAt: text("opens_at"),
+    closesAt: text("closes_at"),
+    note: text("note"),
+  },
+  (t) => [uniqueIndex("opening_hour_dates_branch_day_idx").on(t.branchId, t.day)],
+);
+
+/** The pharmacy's public holiday calendar (staff work in several branches, so one per pharmacy). */
+export const publicHolidays = pgTable(
+  "public_holidays",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("public_holidays_pharmacy_day_idx").on(t.pharmacyId, t.day)],
+);
+
+/** Shift templates of a branch, to fill the roster quickly (e.g. 09:00–18:00, 1 h break). */
+export const shiftTemplates = pgTable(
+  "shift_templates",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    startsAt: text("starts_at").notNull(),
+    endsAt: text("ends_at").notNull(),
+    breakMinutes: integer("break_minutes").notNull().default(60),
+    createdAt: createdAt(),
+  },
+  (t) => [index("shift_templates_branch_idx").on(t.branchId)],
+);
+
+/**
+ * Minimum staffing of a branch for a time slot on some weekdays: how many
+ * people, and how many of them pharmacists (with a licence), assistants and
+ * cashiers. One person may count for several positions. More than
+ * `maxPeople` is overstaffed.
+ */
+export const staffingRules = pgTable(
+  "staffing_rules",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    weekdays: integer("weekdays").array().notNull(),
+    slotStart: text("slot_start").notNull(),
+    slotEnd: text("slot_end").notNull(),
+    minPeople: integer("min_people").notNull().default(1),
+    maxPeople: integer("max_people"),
+    pharmacists: integer("pharmacists").notNull().default(0),
+    assistants: integer("assistants").notNull().default(0),
+    cashiers: integer("cashiers").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("staffing_rules_branch_idx").on(t.branchId)],
+);
+
+/**
+ * The roster: who works where and when. Times are wall clock "HH:MM" on
+ * `day`; an end at or before the start ends the next day. Branch data.
+ */
+export const rosterEntries = pgTable(
+  "roster_entries",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    startsAt: text("starts_at").notNull(),
+    endsAt: text("ends_at").notNull(),
+    breakMinutes: integer("break_minutes").notNull().default(0),
+    kind: text("kind", { enum: ROSTER_KINDS }).notNull().default("normal"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("roster_entries_branch_day_idx").on(t.pharmacyId, t.branchId, t.day),
+    index("roster_entries_profile_day_idx").on(t.profileId, t.day),
+  ],
+);
+
+/**
+ * A pharmacy's leave entitlements per kind. No row = the legal defaults
+ * (see LEAVE_DEFAULTS in src/lib/leave.ts). Days a year: null = no cap.
+ */
+export const leavePolicies = pgTable(
+  "leave_policies",
+  {
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: LEAVE_KINDS }).notNull(),
+    allowanceDays: numeric("allowance_days", { precision: 5, scale: 1, mode: "number" }),
+    paidDays: numeric("paid_days", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    minServiceMonths: integer("min_service_months").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.pharmacyId, t.kind] })],
+);
+
+/**
+ * Leave taken or planned. `paidDays` of `days` are paid (worked out from the
+ * entitlement left that year when it is recorded); the rest is unpaid and
+ * deducted at the daily rate in payroll.
+ */
+export const leaveRecords = pgTable(
+  "leave_records",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: LEAVE_KINDS }).notNull(),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    days: numeric("days", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    paidDays: numeric("paid_days", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("leave_records_profile_idx").on(t.profileId, t.startDate)],
+);
+
+/** A pharmacy's payroll rules (Module 4). No row = the defaults. */
+export const payrollSettings = pgTable("payroll_settings", {
+  pharmacyId: uuid("pharmacy_id")
+    .primaryKey()
+    .references(() => pharmacies.id, { onDelete: "cascade" }),
+  commissionMethod: text("commission_method", { enum: COMMISSION_METHODS }).notNull().default("own_sales"),
+  // Commission percent of anyone without their own.
+  defaultCommissionPct: numeric("default_commission_pct", { precision: 5, scale: 2, mode: "number" })
+    .notNull()
+    .default(1),
+  // Section 3 of the Module 4 spec (Thai Labour Protection Act and Social
+  // Security). All settings, so a change in the law is a setting change.
+  normalHoursDay: numeric("normal_hours_day", { precision: 4, scale: 2, mode: "number" }).notNull().default(8),
+  normalHoursWeek: numeric("normal_hours_week", { precision: 5, scale: 2, mode: "number" }).notNull().default(48),
+  // Unpaid break taken off after this many hours of work.
+  breakAfterHours: numeric("break_after_hours", { precision: 4, scale: 2, mode: "number" }).notNull().default(5),
+  breakMinutes: integer("break_minutes").notNull().default(60),
+  // Hourly rate of monthly staff = salary ÷ this ÷ normal hours a day.
+  hourlyRateDays: integer("hourly_rate_days").notNull().default(30),
+  otRate: numeric("ot_rate", { precision: 4, scale: 2, mode: "number" }).notNull().default(1.5),
+  // Normal hours on a day off or public holiday: monthly staff get this
+  // extra (already paid for the day), daily or hourly staff this in total.
+  holidayRateMonthly: numeric("holiday_rate_monthly", { precision: 4, scale: 2, mode: "number" }).notNull().default(1),
+  holidayRateHourly: numeric("holiday_rate_hourly", { precision: 4, scale: 2, mode: "number" }).notNull().default(2),
+  holidayOtRate: numeric("holiday_ot_rate", { precision: 4, scale: 2, mode: "number" }).notNull().default(3),
+  // OT plus holiday work allowed in a week (blocked beyond it).
+  otCapWeek: numeric("ot_cap_week", { precision: 5, scale: 2, mode: "number" }).notNull().default(36),
+  ssoEmployeePct: numeric("sso_employee_pct", { precision: 5, scale: 2, mode: "number" }).notNull().default(5),
+  ssoEmployerPct: numeric("sso_employer_pct", { precision: 5, scale: 2, mode: "number" }).notNull().default(5),
+  ssoCeiling: money("sso_ceiling").notNull().default(17500),
+  ssoFloor: money("sso_floor").notNull().default(1650),
+  // Which pay counts as wage for social security (base always does).
+  ssoIncludeOt: boolean("sso_include_ot").notNull().default(true),
+  ssoIncludeHoliday: boolean("sso_include_holiday").notNull().default(true),
+  ssoIncludeCommission: boolean("sso_include_commission").notNull().default(true),
+  dailyRateMethod: text("daily_rate_method", { enum: DAILY_RATE_METHODS }).notNull().default("calendar"),
+  dayOffPeriod: text("day_off_period", { enum: DAY_OFF_PERIODS }).notNull().default("week"),
+  dayOffCount: integer("day_off_count").notNull().default(1),
+  // Minutes late or early before it is logged.
+  graceMinutes: integer("grace_minutes").notNull().default(5),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * A month's payroll of a pharmacy. While it is a draft or reviewed, the
+ * payslips are worked out live from hours, leave, sales and settings (only
+ * hand-entered lines are stored). Locking stores every line and a copy of
+ * each payslip, after which nothing about the month changes: corrections go
+ * into a later month as adjustments.
+ */
+export const payrollRuns = pgTable(
+  "payroll_runs",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    // First day of the month (YYYY-MM-01).
+    month: date("month", { mode: "string" }).notNull(),
+    status: text("status", { enum: PAYROLL_STATUSES }).notNull().default("draft"),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    lockedBy: uuid("locked_by").references(() => users.id, { onDelete: "set null" }),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("payroll_runs_month_idx").on(t.pharmacyId, t.month)],
+);
+
+/**
+ * One line of a payslip. Signed: deductions are negative. `quantity` is days,
+ * hours, the commission base or the wage counted for social security;
+ * `rate` the daily or hourly rate or a percent; `multiplier` the overtime or
+ * holiday factor.
+ */
+export const payrollLines = pgTable(
+  "payroll_lines",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => payrollRuns.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: PAYROLL_LINE_KINDS }).notNull(),
+    fromDay: date("from_day", { mode: "string" }),
+    toDay: date("to_day", { mode: "string" }),
+    quantity: numeric("quantity", { precision: 14, scale: 2, mode: "number" }),
+    rate: numeric("rate", { precision: 14, scale: 4, mode: "number" }),
+    multiplier: numeric("multiplier", { precision: 5, scale: 2, mode: "number" }),
+    amount: money("amount").notNull(),
+    note: text("note"),
+    // Entered by hand (an addition, deduction or adjustment).
+    manual: boolean("manual").notNull().default(false),
+    // A hand-entered addition that counts as wage for social security.
+    ssoWage: boolean("sso_wage").notNull().default(false),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("payroll_lines_run_idx").on(t.runId, t.profileId)],
+);
+
+/**
+ * A copy of each payslip made when the month is locked: the person's name,
+ * branch and bank as they were, and the totals.
+ */
+export const payrollSlips = pgTable(
+  "payroll_slips",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => payrollRuns.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+    payType: text("pay_type", { enum: PAY_TYPES }),
+    bankName: text("bank_name"),
+    bankAccount: text("bank_account"),
+    // Days employed in the month (first and last).
+    fromDay: date("from_day", { mode: "string" }),
+    toDay: date("to_day", { mode: "string" }),
+    gross: money("gross").notNull(),
+    deductions: money("deductions").notNull(),
+    net: money("net").notNull(),
+    ssoWage: money("sso_wage").notNull(),
+    ssoEmployee: money("sso_employee").notNull(),
+    ssoEmployer: money("sso_employer").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("payroll_slips_run_profile_idx").on(t.runId, t.profileId)],
+);
+
+/**
+ * Pay advanced during a month. Deducted in the first payroll that covers its
+ * day and is locked (run_id is set then), so an advance is deducted once.
+ */
+export const salaryAdvances = pgTable(
+  "salary_advances",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    amount: money("amount").notNull(),
+    note: text("note"),
+    runId: uuid("run_id").references(() => payrollRuns.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("salary_advances_profile_idx").on(t.pharmacyId, t.profileId, t.day)],
 );
 
 /**
@@ -343,6 +1099,12 @@ export const products = pgTable(
     strength: text("strength"),
     barcode: text("barcode"),
     unit: text("unit").notNull().default("pcs"),
+    // Pack size as printed on the box (e.g. "10's", "500's", "60 ml"), for the ข.ย.10 / 11 sheet header.
+    packSize: text("pack_size"),
+    // For the legal sale limits: tablets, capsules or bottles in one unit sold
+    // (a strip of 10 = 10; blank = 1), and the size of one bottle in ml.
+    piecesPerUnit: integer("pieces_per_unit"),
+    packVolumeMl: numeric("pack_volume_ml", { precision: 10, scale: 2, mode: "number" }),
     // Regular price. Member and staff prices are optional: a fixed price, or a
     // percent off the regular price (at most one of the two is set). Neither =
     // the pharmacy's rule, or the regular price.
@@ -359,6 +1121,9 @@ export const products = pgTable(
     // drug database (drug_tmt_products) leads from it to the dose. No foreign
     // key: the drug tables are replaced as a whole by each sync.
     tpuId: integer("tpu_id"),
+    // The legal class in effect today, kept in step with product_legal_classes
+    // (which holds the history and any change scheduled for a later date).
+    legalClass: text("legal_class", { enum: LEGAL_CLASSES }).notNull().default("unclassified"),
     // Products with history are archived (isActive = false), never deleted.
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
@@ -366,7 +1131,62 @@ export const products = pgTable(
   (t) => [
     index("products_pharmacy_name_idx").on(t.pharmacyId, t.name),
     index("products_pharmacy_barcode_idx").on(t.pharmacyId, t.barcode),
+    index("products_pharmacy_class_idx").on(t.pharmacyId, t.legalClass),
   ],
+);
+
+/**
+ * A product's legal class over time. Rows are never edited or deleted: a
+ * change closes the open row (valid_to = the new row's valid_from) and adds a
+ * new one, so registers written before the change keep the old class.
+ * valid_to is exclusive; a row with valid_to = valid_from was replaced on its
+ * first day. A product with no rows is unclassified.
+ */
+export const productLegalClasses = pgTable(
+  "product_legal_classes",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    legalClass: text("legal_class", { enum: LEGAL_CLASSES }).notNull(),
+    // YYYY-MM-DD in the pharmacy's time zone.
+    validFrom: date("valid_from", { mode: "string" }).notNull(),
+    // Exclusive; null = still in effect.
+    validTo: date("valid_to", { mode: "string" }),
+    note: text("note"),
+    setBy: uuid("set_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("product_legal_classes_product_idx").on(t.productId, t.validFrom),
+    index("product_legal_classes_pharmacy_idx").on(t.pharmacyId, t.validFrom),
+  ],
+);
+
+/**
+ * An admin's correction to a product's automatic regulatory flags: add a flag
+ * the ingredients do not give it, or remove one they do. Kept until removed.
+ */
+export const productFlagOverrides = pgTable(
+  "product_flag_overrides",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    flag: text("flag", { enum: REGULATORY_FLAGS }).notNull(),
+    mode: text("mode", { enum: FLAG_OVERRIDE_MODES }).notNull(),
+    setBy: uuid("set_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("product_flag_overrides_product_flag_idx").on(t.productId, t.flag)],
 );
 
 export const suppliers = pgTable(
@@ -434,6 +1254,8 @@ export const purchaseItems = pgTable(
     expiryDate: date("expiry_date", { mode: "string" }),
     quantity: integer("quantity").notNull(),
     costPrice: money("cost_price").notNull().default(0),
+    // Manufacturer or importer, for the ข.ย.10 / ข.ย.11 sheet headers.
+    manufacturer: text("manufacturer"),
   },
   (t) => [index("purchase_items_purchase_idx").on(t.purchaseId)],
 );
@@ -460,6 +1282,8 @@ export const batches = pgTable(
     purchaseId: uuid("purchase_id").references(() => purchases.id, {
       onDelete: "set null",
     }),
+    // Manufacturer or importer, for the ข.ย.10 / ข.ย.11 sheet headers.
+    manufacturer: text("manufacturer"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -557,6 +1381,17 @@ export const sales = pgTable(
     // The cash drawer session the sale was rung up in (required for cash), and
     // the one whose drawer paid out a cash refund.
     shiftId: uuid("shift_id").references(() => cashShifts.id, { onDelete: "set null" }),
+    // Pharmacist on duty in the branch when the sale was made (null: none).
+    pharmacistId: uuid("pharmacist_id").references(() => users.id, { onDelete: "set null" }),
+    // Full name of the buyer, required when the sale has a ข.ย.10 or ข.ย.11 line.
+    buyerName: text("buyer_name"),
+    // Sold on a prescription (details in sale_prescriptions; ข.ย.12).
+    onPrescription: boolean("on_prescription").notNull().default(false),
+    // A specially controlled drug sold without a prescription: the pharmacist
+    // who allowed it with their PIN.
+    prescriptionWaivedBy: uuid("prescription_waived_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     refundShiftId: uuid("refund_shift_id").references(() => cashShifts.id, {
       onDelete: "set null",
     }),
@@ -589,6 +1424,11 @@ export const saleItems = pgTable(
     // Cost of the batch the units came from, for profit reporting.
     costPrice: money("cost_price").notNull().default(0),
     total: money("total").notNull(),
+    // The product's legal class and regulatory flags on the day of the sale,
+    // so later changes never rewrite the registers. null = sold before legal
+    // classes existed.
+    legalClass: text("legal_class", { enum: LEGAL_CLASSES }),
+    flags: text("flags", { enum: REGULATORY_FLAGS }).array().notNull().default(sql`'{}'::text[]`),
   },
   (t) => [index("sale_items_sale_idx").on(t.saleId)],
 );
@@ -1215,6 +2055,52 @@ export type DrugSyncProblem =
 export type DrugSyncIssue = { tab: string; row: number; column: string; value: string; problem: DrugSyncProblem };
 
 /** One row per sync of the drug database; the latest is what is loaded. */
+/**
+ * Platform-wide: which ingredients give a product a regulatory flag (ข.ย.11,
+ * sale limits), from the อย. notices. A product gets the flag when any of its
+ * TMT ingredients contains `ingredient` (case-insensitive) and its dosage form
+ * is in `formGroup`. Kept as data so a new notice only means editing rows.
+ */
+export const regulatoryIngredientFlags = pgTable(
+  "regulatory_ingredient_flags",
+  {
+    id: id(),
+    ingredient: text("ingredient").notNull(),
+    flag: text("flag", { enum: REGULATORY_FLAGS }).notNull(),
+    formGroup: text("form_group", { enum: FORM_GROUPS }).notNull().default("any"),
+    sourceNote: text("source_note"),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("regulatory_ingredient_flags_key_idx").on(t.ingredient, t.flag, t.formGroup)],
+);
+
+/**
+ * Platform-wide: the legal quantity limits per sale (ประกาศ อย. หลักเกณฑ์
+ * วิธีการ และเงื่อนไขในการขายยา พ.ศ. 2558). The cart lines with `flag` whose
+ * dosage form is in `formGroup` are added together: at most `maxUnits`
+ * tablets, capsules or bottles and at most `maxVolumeMl` ml of liquid, and
+ * the cashier confirms the buyer is at least `minBuyerAge`. Kept as data so a
+ * new notice only means editing a row (super admin).
+ */
+export const saleLimitRules = pgTable(
+  "sale_limit_rules",
+  {
+    id: id(),
+    flag: text("flag", { enum: REGULATORY_FLAGS }).notNull(),
+    formGroup: text("form_group", { enum: FORM_GROUPS }).notNull().default("any"),
+    maxUnits: integer("max_units"),
+    maxVolumeMl: integer("max_volume_ml"),
+    minBuyerAge: integer("min_buyer_age"),
+    messageTh: text("message_th").notNull(),
+    messageEn: text("message_en").notNull(),
+    sourceNote: text("source_note"),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("sale_limit_rules_key_idx").on(t.flag, t.formGroup)],
+);
+
 export const drugDatabaseSyncs = pgTable("drug_database_syncs", {
   id: id(),
   sourceUrl: text("source_url").notNull(),
@@ -1377,6 +2263,37 @@ export type ExpenseColor = (typeof EXPENSE_COLORS)[number];
 export type Expense = typeof expenses.$inferSelect;
 export type RefillReminder = typeof refillReminders.$inferSelect;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+export type LegalClass = (typeof LEGAL_CLASSES)[number];
+export type RegulatoryFlag = (typeof REGULATORY_FLAGS)[number];
+export type FormGroup = (typeof FORM_GROUPS)[number];
+export type SaleLimitRule = typeof saleLimitRules.$inferSelect;
+export type RosterKind = (typeof ROSTER_KINDS)[number];
+export type LeaveKind = (typeof LEAVE_KINDS)[number];
+export type PayrollStatus = (typeof PAYROLL_STATUSES)[number];
+export type PayrollLineKind = (typeof PAYROLL_LINE_KINDS)[number];
+export type ManualLineKind = (typeof MANUAL_LINE_KINDS)[number];
+export type RosterEntry = typeof rosterEntries.$inferSelect;
+export type StaffingRule = typeof staffingRules.$inferSelect;
+export type ShiftTemplate = typeof shiftTemplates.$inferSelect;
+export type LeaveRecord = typeof leaveRecords.$inferSelect;
+export type ProductLegalClass = typeof productLegalClasses.$inferSelect;
+export type CommissionMethod = (typeof COMMISSION_METHODS)[number];
+export type StaffProfile = typeof staffProfiles.$inferSelect;
+export type PayrollSettings = typeof payrollSettings.$inferSelect;
+export type PayrollRun = typeof payrollRuns.$inferSelect;
+export type PayrollLine = typeof payrollLines.$inferSelect;
+export type PayrollSlip = typeof payrollSlips.$inferSelect;
+export type SalaryAdvance = typeof salaryAdvances.$inferSelect;
+export type StaffPosition = (typeof STAFF_POSITIONS)[number];
+export type PayType = (typeof PAY_TYPES)[number];
+export type WhtType = (typeof WHT_TYPES)[number];
+export type ClockSource = (typeof CLOCK_SOURCES)[number];
+export type TimeEntry = typeof timeEntries.$inferSelect;
+export type DutyEndReason = (typeof DUTY_END_REASONS)[number];
+export type PharmacistSession = typeof pharmacistSessions.$inferSelect;
+export type RegisterForm = (typeof REGISTER_FORMS)[number];
+export type RegisterEntry = typeof registerEntries.$inferSelect;
+export type SalePrescription = typeof salePrescriptions.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
 export type StockTransfer = typeof stockTransfers.$inferSelect;

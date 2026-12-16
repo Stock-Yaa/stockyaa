@@ -33,6 +33,11 @@ const URGENCY_ORDER: NotificationType[] = [
   "low_stock",
   "subscription_ending",
   "expiring",
+  "unclassified_products",
+  "incomplete_batches",
+  "registers_unprinted",
+  "missed_clock_out",
+  "unapproved_overtime",
 ];
 const URGENCY = sql`array_position(array[${sql.join(
   URGENCY_ORDER.map((type) => sql`${type}`),
@@ -76,6 +81,32 @@ const TEXT: Record<NotificationType, { title: MessageKey; body: MessageKey; href
     body: "notifications.cashVarianceBody",
     href: "/cash-drawer?tab=review",
   },
+  unclassified_products: {
+    title: "notifications.unclassifiedTitle",
+    body: "notifications.unclassifiedBody",
+    href: "/products?class=unclassified",
+  },
+  incomplete_batches: {
+    title: "notifications.incompleteBatchesTitle",
+    body: "notifications.incompleteBatchesBody",
+    href: "/inventory/alerts/batches",
+  },
+  // Links to the month and branch (see describe).
+  registers_unprinted: {
+    title: "notifications.registersUnprintedTitle",
+    body: "notifications.registersUnprintedBody",
+    href: "/registers",
+  },
+  missed_clock_out: {
+    title: "timeClock.missedTitle",
+    body: "timeClock.missedBody",
+    href: "/staff/time",
+  },
+  unapproved_overtime: {
+    title: "roster.otNotifyTitle",
+    body: "roster.otNotifyBody",
+    href: "/staff/time",
+  },
   // Links to the sale itself (see describe).
   price_discount: {
     title: "notifications.priceDiscountTitle",
@@ -99,6 +130,7 @@ function describe(n: Notification, t: Translate, f: Format) {
     unit: String(d.unit ?? ""),
     quantity: f.number(Number(d.quantity ?? 0)),
     reorderLevel: f.number(Number(d.reorderLevel ?? 0)),
+    day: typeof d.day === "string" ? f.day(d.day) : "",
     batch: d.batchNumber ? String(d.batchNumber) : t("notifications.noBatchNumber"),
     date:
       typeof d.expiryDate === "string"
@@ -129,6 +161,13 @@ function describe(n: Notification, t: Translate, f: Format) {
     };
     const href = typeof d.saleId === "string" ? `/sales/${d.saleId}` : text.href;
     return { title: t(text.title, discount), body: t(text.body, discount), href };
+  }
+  if (n.type === "registers_unprinted" && typeof d.month === "string") {
+    const month = { month: f.monthLong(d.month), quantity: vars.quantity };
+    const [y, m] = d.month.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const query = new URLSearchParams({ from: `${d.month}-01`, to: last, ...(n.branchId ? { branch: n.branchId } : {}) });
+    return { title: t(text.title, month), body: t(text.body, month), href: `/registers?${query.toString()}` };
   }
   return { title: t(text.title, vars), body: t(text.body, vars), href: text.href };
 }

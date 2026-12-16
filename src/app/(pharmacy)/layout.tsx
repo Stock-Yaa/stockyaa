@@ -9,6 +9,7 @@ import { canSwitchBranch } from "@/lib/active-branch";
 import { vatRateOf } from "@/lib/vat";
 import { planLimits } from "@/lib/branches";
 import { countUnreadNotifications, scanNotificationsIfDue } from "@/lib/notifications";
+import { isPharmacist, pharmacistsOnDuty } from "@/lib/pharmacist-duty";
 
 export default async function PharmacyLayout({ children }: { children: React.ReactNode }) {
   // allowInactive: the shell must still render for /subscription. Every other
@@ -17,13 +18,14 @@ export default async function PharmacyLayout({ children }: { children: React.Rea
   const db = await getDb();
   // Page loads keep notifications current (at most one scan every few minutes).
   await scanNotificationsIfDue(db, pharmacy);
-  const [unreadNotifications, limits, activeBranches] = await Promise.all([
+  const [unreadNotifications, limits, activeBranches, onDuty] = await Promise.all([
     countUnreadNotifications(db, { user, pharmacy, branch }),
     planLimits(db, pharmacy),
     db.$count(
       branchesTable,
       and(eq(branchesTable.pharmacyId, pharmacy.id), eq(branchesTable.isActive, true)),
     ),
+    pharmacistsOnDuty(db, { pharmacyId: pharmacy.id, branchId: branch.id, timeZone: pharmacy.timezone }),
   ]);
   // A Standard plan hides the branch links, unless the pharmacy still runs
   // several branches (moved down from a multi-branch plan) and must manage them.
@@ -46,10 +48,11 @@ export default async function PharmacyLayout({ children }: { children: React.Rea
       <AppShell
         variant="pharmacy"
         orgName={pharmacy.name}
-        user={{ name: user.name, role: user.role }}
+        user={{ name: user.name, role: user.role, pharmacist: isPharmacist(user) }}
         banner={<SubscriptionBanner pharmacy={pharmacy} />}
         unreadNotifications={unreadNotifications}
         multiBranch={multiBranch}
+        pharmacistsOnDuty={onDuty.map((p) => p.name)}
       >
         {children}
       </AppShell>

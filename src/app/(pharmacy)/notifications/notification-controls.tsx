@@ -5,12 +5,16 @@ import {
   CalendarClock,
   CalendarX,
   CheckCheck,
+  ClipboardPen,
+  NotebookPen,
+  Clock,
   CreditCard,
   Package,
   PackageX,
   Percent,
   RefreshCw,
   Store,
+  Scale,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
@@ -69,6 +73,11 @@ const ICONS: Record<NotificationType, { icon: typeof Package; className: string 
   subscription_ending: { icon: CreditCard, className: "text-info" },
   cash_review: { icon: Calculator, className: "text-warning" },
   price_discount: { icon: Percent, className: "text-warning" },
+  unclassified_products: { icon: Scale, className: "text-warning" },
+  missed_clock_out: { icon: Clock, className: "text-destructive" },
+  incomplete_batches: { icon: ClipboardPen, className: "text-warning" },
+  registers_unprinted: { icon: NotebookPen, className: "text-warning" },
+  unapproved_overtime: { icon: Clock, className: "text-warning" },
 };
 
 /**

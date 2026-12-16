@@ -20,11 +20,13 @@ import { toast } from "sonner";
 import { useFormat, usePharmacy } from "@/components/pharmacy-context";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input, Label, Textarea } from "@/components/ui/form";
+import { Input, Label, Select, Textarea } from "@/components/ui/form";
 import { useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
 import { parseCsv } from "@/lib/csv";
 import { DRUG_CLASSES, type CatalogDrug, type DrugClassKey } from "@/lib/drug-catalog";
+import { LEGAL_CLASSES } from "@/db/schema";
+import { LEGAL_CLASS_LABEL } from "@/lib/legal-class-labels";
 import { cn } from "@/lib/utils";
 import { importProducts, lookupDrugs, searchDrugs } from "./actions";
 import {
@@ -831,6 +833,27 @@ function QueueItem({
             </div>
           </>
         )}
+      </div>
+
+      <div className="mt-3 flex max-w-sm flex-col gap-1">
+        <Label htmlFor={id("legalClass")} className="text-xs">
+          {t("legalClass.field")}
+        </Label>
+        <Select
+          id={id("legalClass")}
+          value={(LEGAL_CLASSES as readonly string[]).includes(item.legalClass) ? item.legalClass : ""}
+          onChange={(event) => onChange("legalClass", event.target.value)}
+          aria-invalid={errors.legalClass ? true : undefined}
+          className={cn("h-9", errors.legalClass && "border-destructive")}
+        >
+          <option value="">{t("legalClass.unclassified")}</option>
+          {LEGAL_CLASSES.filter((c) => c !== "unclassified").map((c) => (
+            <option key={c} value={c}>
+              {t(LEGAL_CLASS_LABEL[c])}
+            </option>
+          ))}
+        </Select>
+        {errors.legalClass && <p className="text-xs text-destructive">{errors.legalClass}</p>}
       </div>
 
       <label className="mt-3 flex items-center gap-2 text-sm">

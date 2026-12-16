@@ -36,6 +36,12 @@ const notifications: typeof en = {
   cashOpeningBody: "ยอดนับเปิดกะ {drawer} ของ {staff} ต่างจากเงินที่กะก่อนเหลือไว้ {amount}",
   cashPayoutBody: "{staff} จ่ายเงินออก {amount} จาก {drawer} เกินวงเงินที่ต้องอนุมัติ",
   priceDiscountTitle: "ให้ส่วนลดเพิ่มจากราคา{level}",
+  unclassifiedTitle: "สินค้าที่ยังไม่ระบุประเภทยา",
+  incompleteBatchesTitle: "ล็อตยาที่ยังไม่มีเลขที่ผลิตหรือวันหมดอายุ",
+  incompleteBatchesBody: "มียา {quantity} ล็อตที่มีสต็อกแต่ยังไม่มีเลขที่ผลิตหรือวันหมดอายุ กรุณากรอกจากกล่องยาเพื่อให้บัญชียาครบถ้วน",
+  registersUnprintedTitle: "{month}: บัญชียายังไม่ได้ลงนาม",
+  registersUnprintedBody: "บัญชี ข.ย. ของเดือน {month} ยังไม่ได้บันทึกว่าพิมพ์และลงนาม {quantity} แบบ กรุณาพิมพ์และให้เภสัชกรลงลายมือชื่อทุกหน้า",
+  unclassifiedBody: "สินค้า {quantity} รายการยังไม่ได้ระบุประเภทยา กำหนดให้ครบเพื่อให้บัญชี ข.ย. และการตรวจเภสัชกรทำงานถูกต้อง",
   priceDiscountBody: "{staff} ให้ส่วนลด {discount} ในบิล {invoice}",
 };
 

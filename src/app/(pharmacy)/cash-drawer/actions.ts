@@ -36,11 +36,12 @@ import {
   type ShiftTotals,
 } from "@/lib/cash-drawer";
 import { canRecount, cashRulesOf, varianceLevel, type VarianceLevel } from "@/lib/cash-rules";
-import { todayInTimezone } from "@/lib/dates";
+import { localDateTime, todayInTimezone } from "@/lib/dates";
 import { isUniqueViolation } from "@/lib/db-error";
 import { checkPin } from "@/lib/pin";
 import { StorageNotConfiguredError, putFile } from "@/lib/storage";
 import { now } from "@/lib/time";
+import { clockWithDrawer } from "@/lib/time-clock";
 import { round2 } from "@/lib/utils";
 import {
   checkbox,
@@ -149,6 +150,7 @@ const openSchema = z.object({
   drawerId: requiredId,
   userId: z.uuid({ error: "cashDrawer.chooseStaff" }),
   pin: z.string({ error: "common.required" }).min(1, "common.required"),
+  clockToo: checkbox,
 });
 
 /**
@@ -220,7 +222,23 @@ export async function openShift(formData: FormData): Promise<ActionState> {
   }
   await rememberDeviceDrawer(drawer.id);
   revalidateDrawer();
-  return { ok: true, message: t("cashDrawer.opened", { name: pin.user.name }) };
+  let message = t("cashDrawer.opened", { name: pin.user.name });
+  // "Clock me in too": a shortcut only; the clock is still its own record.
+  if (parsed.data.clockToo) {
+    const entry = await clockWithDrawer(db, {
+      pharmacyId: pharmacy.id,
+      branchId: branch.id,
+      timeZone: pharmacy.timezone,
+      user: pin.user,
+      direction: "in",
+      by: pin.user.id,
+    });
+    if (entry) {
+      message += ` ${t("timeClock.clockedIn", { name: pin.user.name, time: localDateTime(entry.clockIn, pharmacy.timezone).slice(11) })}`;
+      revalidatePath("/staff/time");
+    }
+  }
+  return { ok: true, message };
 }
 
 // ---------------------------------------------------------------------------
@@ -574,6 +592,7 @@ const finishSchema = z.object({
   reason: optionalText(500),
   closingDrop: amount,
   closingBag: optionalText(50),
+  clockOutToo: checkbox,
 });
 
 /**
@@ -596,6 +615,8 @@ export async function finishClose(formData: FormData): Promise<ActionState> {
 
   const rules = cashRulesOf(pharmacy);
   const db = await getDb();
+  // Who counted last: they close the session (and may clock out with it).
+  let closer: string | null = null;
   const outcome = await db.transaction(async (tx): Promise<ActionState> => {
     const [shift] = await tx
       .select()
@@ -623,6 +644,7 @@ export async function finishClose(formData: FormData): Promise<ActionState> {
       return { ok: false, fieldErrors: { closingDrop: t("cashDrawer.dropTooLarge") } };
     }
 
+    closer = last.userId;
     await tx
       .update(cashShifts)
       .set({
@@ -668,6 +690,28 @@ export async function finishClose(formData: FormData): Promise<ActionState> {
     };
   });
   revalidateDrawer();
+  // "Clock me out too": the closer typed their PIN for the count.
+  if (outcome?.ok && parsed.data.clockOutToo && closer) {
+    const name = await userName(db, pharmacy.id, closer);
+    const entry = await clockWithDrawer(db, {
+      pharmacyId: pharmacy.id,
+      branchId: branch.id,
+      timeZone: pharmacy.timezone,
+      user: { id: closer, name },
+      direction: "out",
+      by: closer,
+    });
+    if (entry?.clockOut) {
+      revalidatePath("/staff/time");
+      return {
+        ...outcome,
+        message: `${outcome.message ?? ""} ${t("timeClock.clockedOutShort", {
+          name,
+          time: localDateTime(entry.clockOut, pharmacy.timezone).slice(11),
+        })}`.trim(),
+      };
+    }
+  }
   return outcome;
 }
 

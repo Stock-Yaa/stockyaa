@@ -132,6 +132,28 @@ const inventory: typeof en = {
   byBranchTotal: "รวม",
   byBranchEmpty: "ยังไม่มีสินค้า",
   byBranchLegend: "สีแดง: สินค้าหมด สีเหลือง: ถึงหรือต่ำกว่าจุดสั่งซื้อ",
+
+  // Batch details (drug registers)
+  manufacturer: "ผู้ผลิต / ผู้นำเข้า",
+  manufacturerHint: "ตามที่พิมพ์บนกล่อง ใช้แสดงในบัญชี ข.ย.10 และ ข.ย.11",
+  batchRequired: "ยาต้องระบุเลขล็อต",
+  expiryRequired: "ยาต้องระบุวันหมดอายุ",
+  batchesToComplete: "ล็อตที่ต้องกรอกข้อมูล",
+  batchesToCompleteDescription: "ล็อตยาที่มีสต็อกแต่ยังไม่มีเลขล็อตหรือวันหมดอายุ ส่วนใหญ่เป็นยอดยกมา กรุณากรอกจากกล่องยา ระหว่างนี้การขายจะแสดงเลขล็อตเป็น \"ไม่ระบุ\" ในบัญชียา",
+  batchesSearchPlaceholder: "ค้นหาสินค้า บาร์โค้ด หรือเลขล็อต",
+  batchesToCompleteCount: "{count} ล็อตที่ต้องกรอก",
+  batchesAllComplete: "ล็อตยาครบถ้วนแล้ว",
+  batchesAllCompleteHint: "ล็อตยาที่มีสต็อกทุกล็อตมีเลขล็อตและวันหมดอายุแล้ว",
+  batchesToCompleteBanner: "มียา {count} ล็อตที่ยังไม่มีเลขล็อตหรือวันหมดอายุ",
+  batchesToCompleteBannerHint: "กรุณากรอกจากกล่องยาเพื่อให้บัญชียาครบถ้วน",
+  batchesToCompleteOpen: "กรอกข้อมูลล็อต",
+  completeBatch: "กรอกข้อมูล",
+  batchCompleted: "บันทึกข้อมูลล็อตแล้ว",
+  batchAlreadyComplete: "ล็อตนี้มีเลขล็อตและวันหมดอายุแล้ว",
+  batchCompletedReason: "กรอกข้อมูลล็อตครบถ้วน",
+  missing: "ยังไม่มี",
+  source: "ได้มาจาก",
+  openingStock: "ยอดยกมา",
 };
 
 export default inventory;

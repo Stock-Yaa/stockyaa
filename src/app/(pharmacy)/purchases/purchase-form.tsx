@@ -19,6 +19,9 @@ type ProductOption = {
   strength: string | null;
   unit: string;
   costPrice: number;
+  /** Drugs need a lot number and expiry date when received. */
+  isDrug: boolean;
+  manufacturer: string | null;
 };
 
 /** One row of the order. Inputs are kept as typed; the server parses them. */
@@ -30,6 +33,7 @@ type Line = {
   costPrice: string;
   batchNumber: string;
   expiryDate: string;
+  manufacturer: string;
 };
 type LineField = Exclude<keyof Line, "key">;
 
@@ -40,6 +44,7 @@ const emptyLine = (key: number): Line => ({
   costPrice: "",
   batchNumber: "",
   expiryDate: "",
+  manufacturer: "",
 });
 
 function lineAmount(line: Line): number {
@@ -72,6 +77,7 @@ export function PurchaseForm({
       costPrice: line.costPrice,
       batchNumber: line.batchNumber,
       expiryDate: line.expiryDate,
+      manufacturer: line.manufacturer,
     })),
   );
 
@@ -83,8 +89,12 @@ export function PurchaseForm({
 
   function selectProduct(key: number, productId: string) {
     const product = products.find((p) => p.id === productId);
-    // Pre-fill the cost with the product's default; it can still be edited.
-    updateLine(key, { productId, costPrice: product ? String(product.costPrice) : "" });
+    // Pre-fill the cost and manufacturer with the product's; both can still be edited.
+    updateLine(key, {
+      productId,
+      costPrice: product ? String(product.costPrice) : "",
+      manufacturer: product?.manufacturer ?? "",
+    });
   }
 
   function addLine() {
@@ -168,10 +178,12 @@ export function PurchaseForm({
             </p>
           )}
 
-          {lines.map((line) => (
+          {lines.map((line) => {
+            const isDrug = products.find((p) => p.id === line.productId)?.isDrug ?? false;
+            return (
             <div
               key={line.key}
-              className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_5.5rem_7rem_8rem_9.5rem_auto]"
+              className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_5.5rem_7rem_8rem_9.5rem_minmax(0,1fr)_auto]"
             >
               <Field
                 label={t("purchases.product")}
@@ -234,6 +246,7 @@ export function PurchaseForm({
                 label={t("purchases.batchNumber")}
                 htmlFor={`batchNumber-${line.key}`}
                 error={lineError(line, "batchNumber")}
+                required={isDrug}
               >
                 <Input
                   id={`batchNumber-${line.key}`}
@@ -246,12 +259,25 @@ export function PurchaseForm({
                 label={t("purchases.expiryDate")}
                 htmlFor={`expiryDate-${line.key}`}
                 error={lineError(line, "expiryDate")}
+                required={isDrug}
               >
                 <Input
                   id={`expiryDate-${line.key}`}
                   type="date"
                   value={line.expiryDate}
                   onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
+                />
+              </Field>
+              <Field
+                label={t("purchases.manufacturer")}
+                htmlFor={`manufacturer-${line.key}`}
+                error={lineError(line, "manufacturer")}
+              >
+                <Input
+                  id={`manufacturer-${line.key}`}
+                  maxLength={200}
+                  value={line.manufacturer}
+                  onChange={(e) => updateLine(line.key, { manufacturer: e.target.value })}
                 />
               </Field>
               <div className="flex flex-col gap-1.5 sm:col-span-2 xl:col-span-1">
@@ -273,7 +299,12 @@ export function PurchaseForm({
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
+
+          {products.some((p) => p.isDrug) && (
+            <p className="text-xs text-muted-foreground">{t("purchases.drugBatchHint")}</p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <Button variant="outline" onClick={addLine}>

@@ -56,6 +56,18 @@ export const productSchema = z.object({
   id: optionalId,
   categoryId: optionalId,
   ...productFields,
+  // Pack size as on the box ("10's", "60 ml"), for the ข.ย.10 / 11 sheet header.
+  packSize: optionalText(50),
+  // For the legal sale limits: tablets, capsules or bottles per unit sold
+  // (blank = 1), and one bottle's size in ml.
+  piecesPerUnit: z.preprocess(
+    blankTo(null),
+    nonNegativeInt.refine((v) => v >= 1 && v <= 10_000, "products.wholeNumberOne").nullable(),
+  ),
+  packVolumeMl: z.preprocess(
+    blankTo(null),
+    nonNegativeNumber.refine((v) => v > 0 && v <= 100_000, "products.numberTooLarge").nullable(),
+  ),
   // TMT trade product code, picked from the drug database; blank = none.
   tpuId: z.preprocess(
     blankTo(null),

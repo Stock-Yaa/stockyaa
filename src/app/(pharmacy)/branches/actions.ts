@@ -27,6 +27,8 @@ const branchSchema = z.object({
   address: optionalText(),
   phone: optionalText(50),
   taxBranchCode: buyerBranchField,
+  // Drug-selling licence of this branch (printed on the ข.ย. registers).
+  licenseNumber: optionalText(100),
   // Upper-cased; blank = none.
   code: z.preprocess(
     (v) => (typeof v === "string" ? v.trim().toUpperCase() || null : null),

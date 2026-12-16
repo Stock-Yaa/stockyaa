@@ -1,0 +1,77 @@
+// Pharmacist on duty and the dangerous-drug lock (Module 5, step C).
+const duty = {
+  title: "Pharmacist on duty",
+  description:
+    "Dangerous and specially controlled drugs may only be sold while a pharmacist is on duty. A pharmacist's duty starts when they clock in and ends when they clock out.",
+  onDutyNow: "On duty now",
+  covered: "Pharmacist on duty",
+  noPharmacist: "No pharmacist",
+  noneLockOn: "Nobody is on duty: the till refuses dangerous and specially controlled drugs.",
+  noneLockOff: "Nobody is on duty. The lock is off, so every drug can still be sold.",
+  licenseSince: "Licence {license} · since {time}",
+  noPharmacists:
+    "No user in this branch has a pharmacist licence number. Add it on the Users page so they can start duty.",
+  pharmacist: "Pharmacist",
+  choosePharmacist: "Choose a pharmacist",
+  personOnDuty: "{name} (on duty)",
+  startDuty: "Start duty",
+  endDuty: "End duty",
+  clockOutToo: "Clock me out as well",
+  clockOutTooHint: "Untick to step out for a while and stay clocked in.",
+  started: "Started",
+  dutyStarted: "{name} is on duty.",
+  endedAt: "Ended",
+  how: "How it ended",
+  stillOn: "On duty",
+  history: "Duty history",
+  noHistory: "No duty sessions yet",
+  noHistoryHint: "They appear here when a pharmacist clocks in or starts duty.",
+  endForTitle: "End duty for {name}?",
+  endForBody: "Dangerous drugs will be refused again unless another pharmacist is on duty.",
+  endedByManager: "Duty ended.",
+  notPharmacist: "Only a user with a pharmacist licence number can be on duty.",
+  notOnDuty: "{name} is not on duty in this branch.",
+  notAllowed: "Only an admin, or this branch's manager, can do this.",
+  ended: "{name} has ended duty.",
+  endedAndOut: "{name} has ended duty and clocked out.",
+  howPin: "Ended with PIN",
+  howClock: "Clocked out",
+  howAuto: "Closed at midnight",
+  howManager: "Ended by a manager",
+  howLicense: "Licence removed",
+
+  // Lock
+  lockTitle: "Dangerous-drug lock",
+  lockOn: "On",
+  lockOff: "Off",
+  lockOnHint:
+    "While no pharmacist is on duty, the till refuses dangerous drugs, specially controlled drugs, psychotropics and narcotics.",
+  lockOffHint:
+    "The lock is off: every drug can be sold with no pharmacist on duty. The pharmacy is responsible for having a pharmacist present.",
+  switchOn: "Switch the lock on",
+  switchOff: "Switch the lock off",
+  lockOffTitle: "Switch the lock off?",
+  lockOffBody:
+    "Dangerous and specially controlled drugs can then be sold with no pharmacist on duty. By law the pharmacy must still have a pharmacist present when they are sold.",
+  lockSwitchedOn: "The lock is on.",
+  lockSwitchedOff: "The lock is off.",
+  lockManagersOnly: "Only an admin or this branch's manager can switch the lock.",
+  lockHistory: "Recent switches",
+  historyOn: "Switched on by {name}",
+  historyOff: "Switched off by {name}",
+  someone: "a former user",
+
+  // Till and top bar
+  topBarOn: "Pharmacist: {name}",
+  topBarMore: "Pharmacist: {name} +{count}",
+  topBarOff: "No pharmacist",
+  blockedProduct: "No pharmacist on duty. {name} cannot be sold.",
+  blockedLine: "No pharmacist on duty: cannot be sold.",
+  blockedCart: "No pharmacist is on duty any more. Remove the dangerous drugs, or ask a pharmacist to start duty.",
+  noPharmacistLine: "No pharmacist on duty.",
+  unclassifiedLine: "Drug class not set yet.",
+  pharmacistForSale: "Pharmacist for this sale",
+  saleRefused: "No pharmacist on duty. These cannot be sold: {names}.",
+};
+
+export default duty;

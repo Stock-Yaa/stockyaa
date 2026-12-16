@@ -36,6 +36,12 @@ const notifications = {
   cashPayoutBody: "{staff} paid out {amount} from {drawer}, over the approval limit.",
   priceDiscountTitle: "Discount on a {level} price",
   priceDiscountBody: "{staff} gave {discount} off {invoice}.",
+  unclassifiedTitle: "Products without a legal class",
+  incompleteBatchesTitle: "Drug batches without lot number or expiry",
+  incompleteBatchesBody: "{quantity} drug batches with stock have no lot number or expiry date. Copy them from the box so the registers are complete.",
+  registersUnprintedTitle: "{month}: drug registers not signed yet",
+  registersUnprintedBody: "{quantity} of the ข.ย. registers for {month} are not marked as printed and signed. Print them and have the pharmacist sign every page.",
+  unclassifiedBody: "{quantity} products still have no legal class. Set it so registers and the pharmacist rule work.",
 };
 
 export default notifications;

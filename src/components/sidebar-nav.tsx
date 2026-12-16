@@ -16,6 +16,8 @@ export type NavLink = {
   adminOnly?: boolean;
   /** Shown to admins and managers, not staff (pages with patient data). */
   managersOnly?: boolean;
+  /** Shown to admins, managers and pharmacists (the drug registers). */
+  pharmacistsOnly?: boolean;
   /** Hidden for a pharmacy that runs a single branch on a Standard plan. */
   multiBranchOnly?: boolean;
 };

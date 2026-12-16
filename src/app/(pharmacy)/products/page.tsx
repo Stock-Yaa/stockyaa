@@ -6,7 +6,12 @@ import { FilterSelect, Pagination, SearchInput } from "@/components/ui/list-cont
 import { EmptyState, PageHeader, Toolbar } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { categories, products } from "@/db/schema";
+import { LEGAL_CLASSES, categories, products, type LegalClass } from "@/db/schema";
+import Link from "next/link";
+import { buttonClass } from "@/components/ui/button";
+import { classHistories, countUnclassified, productFlags } from "@/lib/legal-class";
+import { LEGAL_CLASS_LABEL, LEGAL_CLASS_TONE } from "@/lib/legal-class-labels";
+import { BulkClassBar, BulkClassCheckbox, BulkClassSelectAll } from "./bulk-class";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
 import { branchScope } from "@/lib/branches";
@@ -31,16 +36,20 @@ const UNCATEGORISED = "none";
 export default async function ProductsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; category?: string; status?: string; tmt?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; category?: string; status?: string; tmt?: string; class?: string; page?: string }>;
 }) {
-  const { pharmacy, branch } = await requirePharmacy();
+  const { user, pharmacy, branch } = await requirePharmacy();
   const t = await getT();
   const f = await getFormat(pharmacy);
-  const { q, category, status, tmt, page: pageParam } = await searchParams;
+  const { q, category, status, tmt, class: classParam, page: pageParam } = await searchParams;
+  // Only known classes are accepted from the URL.
+  const legalClass = LEGAL_CLASSES.find((c) => c === classParam) as LegalClass | undefined;
+  const isAdmin = user.role === "admin";
+  const today = todayInTimezone(pharmacy.timezone);
   const page = parsePage(pageParam);
   const db = await getDb();
 
-  const [categoryRows, stock] = await Promise.all([
+  const [categoryRows, stock, unclassified] = await Promise.all([
     db
       .select({
         id: categories.id,
@@ -56,7 +65,8 @@ export default async function ProductsPage({
       .groupBy(categories.id)
       .orderBy(asc(categories.name)),
     // Products are pharmacy-wide; the stock column is the current branch.
-    getSellableStock(db, branchScope(branch), todayInTimezone(pharmacy.timezone)),
+    getSellableStock(db, branchScope(branch), today),
+    countUnclassified(db, pharmacy.id),
   ]);
   const categoryOptions = categoryRows.map(({ id, name }) => ({ id, name }));
 
@@ -73,6 +83,7 @@ export default async function ProductsPage({
         ? eq(products.categoryId, selectedCategory.id)
         : undefined,
     tmt === "linked" ? isNotNull(products.tpuId) : tmt === "unlinked" ? isNull(products.tpuId) : undefined,
+    legalClass ? eq(products.legalClass, legalClass) : undefined,
     pattern
       ? or(
           ilike(products.name, pattern),
@@ -93,17 +104,20 @@ export default async function ProductsPage({
       .limit(PAGE_SIZE)
       .offset((page - 1) * PAGE_SIZE),
   ]);
-  const filtered = Boolean(q || category || status || tmt);
-  const [photos, tmtByTpu] = await Promise.all([
-    photosOf(db, pharmacy.id, rows.map((r) => r.product.id)),
+  const filtered = Boolean(q || category || status || tmt || legalClass);
+  const pageIds = rows.map((r) => r.product.id);
+  const [photos, tmtByTpu, histories, flags] = await Promise.all([
+    photosOf(db, pharmacy.id, pageIds),
     tmtProductsByTpu(db, rows.flatMap((r) => (r.product.tpuId ? [r.product.tpuId] : []))),
+    classHistories(db, pharmacy.id, pageIds),
+    productFlags(db, pharmacy.id, pageIds, pharmacy.liquidDosageForms),
   ]);
 
   return (
     <>
       <PageHeader title={t("products.title")} description={t("products.description")}>
         <CategoryManagerButton categories={categoryRows} />
-        <ProductFormButton categories={categoryOptions} />
+        <ProductFormButton categories={categoryOptions} canEditClass={isAdmin} today={today} />
       </PageHeader>
 
       <Toolbar>
@@ -135,6 +149,23 @@ export default async function ProductsPage({
             { value: "unlinked", label: t("products.tmtUnlinked") },
           ]}
         />
+        <FilterSelect
+          param="class"
+          aria-label={t("legalClass.filter")}
+          options={[
+            { value: "", label: t("legalClass.allClasses") },
+            ...LEGAL_CLASSES.map((c) => ({ value: c, label: t(LEGAL_CLASS_LABEL[c]) })),
+          ]}
+        />
+        {unclassified > 0 && legalClass !== "unclassified" && (
+          <Link href="/products?class=unclassified" className={buttonClass({ variant: "outline" })}>
+            {t("legalClass.notClassified", { count: f.number(unclassified) })}
+          </Link>
+        )}
+        <Link href="/products/sale-limits" className={buttonClass({ variant: "outline" })}>
+          {t("saleLimits.link")}
+        </Link>
+        {isAdmin && rows.length > 0 && <BulkClassBar today={today} />}
       </Toolbar>
 
       {rows.length === 0 ? (
@@ -148,6 +179,11 @@ export default async function ProductsPage({
           <Table>
             <THead>
               <tr>
+                {isAdmin && (
+                  <TH className="w-10">
+                    <BulkClassSelectAll />
+                  </TH>
+                )}
                 <TH>{t("products.product")}</TH>
                 <TH>{t("products.category")}</TH>
                 <TH className="text-right">{t("products.salePrice")}</TH>
@@ -164,6 +200,14 @@ export default async function ProductsPage({
                 const sellable = stock.get(product.id) ?? 0;
                 return (
                   <TR key={product.id}>
+                    {isAdmin && (
+                      <TD>
+                        <BulkClassCheckbox
+                          productId={product.id}
+                          label={t("legalClass.select", { name: product.name })}
+                        />
+                      </TD>
+                    )}
                     <TD>
                       <div className="flex items-center gap-3">
                         <ProductThumb photoId={photos.get(product.id)?.[0]?.id ?? null} label={t("products.noPhoto")} />
@@ -184,6 +228,9 @@ export default async function ProductsPage({
                           {details && (
                             <p className="mt-0.5 text-xs text-muted-foreground">{details}</p>
                           )}
+                          <Badge tone={LEGAL_CLASS_TONE[product.legalClass]} className="mt-1 whitespace-normal">
+                            {t(LEGAL_CLASS_LABEL[product.legalClass])}
+                          </Badge>
                         </div>
                       </div>
                     </TD>
@@ -231,6 +278,13 @@ export default async function ProductsPage({
                           categories={categoryOptions}
                           photos={photos.get(product.id) ?? []}
                           tmt={product.tpuId ? (tmtByTpu.get(product.tpuId) ?? null) : null}
+                          legal={{
+                            history: histories.get(product.id) ?? [],
+                            flags: flags.get(product.id) ?? { flags: [], automatic: {}, overrides: {} },
+                            hasTmt: product.tpuId !== null,
+                          }}
+                          canEditClass={isAdmin}
+                          today={today}
                         />
                         {product.isActive ? (
                           <ConfirmButton

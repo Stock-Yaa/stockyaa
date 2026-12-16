@@ -16,8 +16,8 @@ export const pinField = z
   .string({ error: "common.required" })
   .regex(/^\d{4,6}$/, "users.pinInvalid");
 
-const MAX_FAILURES = 5;
-const LOCK_MINUTES = 15;
+export const MAX_FAILURES = 5;
+export const LOCK_MINUTES = 15;
 
 export function hashPin(pin: string): Promise<string> {
   return hash(pin, 10);

@@ -9,6 +9,9 @@ import type { MessageKey, Translate } from "@/i18n/messages";
 export const ADJUSTMENT_REASONS = ["damaged", "expired", "count_correction", "other"] as const;
 export type AdjustmentReason = (typeof ADJUSTMENT_REASONS)[number];
 
+/** stock_movements.reason written when a batch's lot, expiry and manufacturer are completed. */
+export const BATCH_COMPLETED_REASON = "batch_completed";
+
 export const ADJUSTMENT_DIRECTIONS = ["remove", "add"] as const;
 export type AdjustmentDirection = (typeof ADJUSTMENT_DIRECTIONS)[number];
 
@@ -46,6 +49,7 @@ export function encodeReason(reason: AdjustmentReason, note: string | null): str
  */
 export function describeReason(stored: string | null, t: Translate): string | null {
   if (!stored) return null;
+  if (stored === BATCH_COMPLETED_REASON) return t("inventory.batchCompletedReason");
   const at = stored.indexOf(NOTE_SEPARATOR);
   const code = at === -1 ? stored : stored.slice(0, at);
   const reason = ADJUSTMENT_REASONS.find((r) => r === code);

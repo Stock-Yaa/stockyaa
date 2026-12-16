@@ -4,12 +4,13 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { batches, products } from "@/db/schema";
+import { batches, products, stockMovements } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
+import { batchDrugInfo, missingBatchDetails } from "@/lib/batch-details";
 import { InsufficientStockError, addBatch, changeBatchQuantity } from "@/lib/stock";
 import {
   formToObject,
@@ -22,6 +23,7 @@ import {
 import {
   ADJUSTMENT_DIRECTIONS,
   ADJUSTMENT_REASONS,
+  BATCH_COMPLETED_REASON,
   encodeReason,
   reasonsFor,
 } from "./reasons";
@@ -51,8 +53,14 @@ const addStockSchema = z.object({
   ),
   batchNumber: optionalText(100),
   expiryDate: optionalDate,
+  manufacturer: optionalText(200),
   note: optionalText(300),
 });
+
+const MISSING_KEY = {
+  batchNumber: "inventory.batchRequired",
+  expiryDate: "inventory.expiryRequired",
+} as const;
 
 /** Adds a batch of an existing product to the current branch without a purchase (found or donated stock). */
 export async function addStock(formData: FormData): Promise<ActionState> {
@@ -84,6 +92,15 @@ export async function addStock(formData: FormData): Promise<ActionState> {
   if (!product) {
     return { ok: false, fieldErrors: { productId: t("inventory.productUnavailable") } };
   }
+  // Drugs need a lot number and an expiry date.
+  const info = (await batchDrugInfo(db, pharmacy.id, [product.id])).get(product.id);
+  const missing = missingBatchDetails(info?.isDrug ?? true, input);
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      fieldErrors: Object.fromEntries(missing.map((name) => [name, t(MISSING_KEY[name])])),
+    };
+  }
 
   await db.transaction((tx) =>
     addBatch(tx, {
@@ -94,6 +111,7 @@ export async function addStock(formData: FormData): Promise<ActionState> {
       costPrice: input.costPrice ?? product.costPrice,
       batchNumber: input.batchNumber,
       expiryDate: input.expiryDate,
+      manufacturer: input.manufacturer ?? info?.manufacturer ?? null,
       type: "adjustment",
       reason: input.note,
       userId: user.id,
@@ -174,4 +192,78 @@ export async function adjustStock(formData: FormData): Promise<ActionState> {
 
   revalidateStockPages();
   return { ok: true, message: t("inventory.stockAdjusted") };
+}
+
+const completeBatchSchema = z.object({
+  batchId: requiredId,
+  batchNumber: optionalText(100).refine((v) => v !== null, "inventory.batchRequired"),
+  expiryDate: optionalDate.refine((v) => v !== null, "inventory.expiryRequired"),
+  manufacturer: optionalText(200),
+});
+
+/**
+ * Fills in the lot number, expiry date and manufacturer of a drug batch of the
+ * current branch that was loaded without them (opening stock). Only batches
+ * still missing a lot or expiry can be changed here. The change is recorded as
+ * an adjustment movement of 0 units so it shows in the stock history.
+ */
+export async function completeBatch(formData: FormData): Promise<ActionState> {
+  const { user, pharmacy, branch } = await requirePharmacy();
+  const t = await getT();
+  if (branchChanged(formData, branch)) return { ok: false, message: t("branches.changedElsewhere") };
+
+  const parsed = completeBatchSchema.safeParse(formToObject(formData));
+  if (!parsed.success) {
+    return {
+      ok: false,
+      fieldErrors: fieldErrorsFrom(parsed.error, (m) => t(m as MessageKey)),
+    };
+  }
+  const { batchId, batchNumber, expiryDate, manufacturer } = parsed.data;
+  const db = await getDb();
+
+  const result = await db.transaction(async (tx): Promise<NonNullable<ActionState>> => {
+    const [batch] = await tx
+      .select({
+        id: batches.id,
+        productId: batches.productId,
+        batchNumber: batches.batchNumber,
+        expiryDate: batches.expiryDate,
+      })
+      .from(batches)
+      .where(
+        and(
+          eq(batches.id, batchId),
+          eq(batches.pharmacyId, pharmacy.id),
+          eq(batches.branchId, branch.id),
+        ),
+      )
+      .for("update");
+    if (!batch) return { ok: false, message: t("common.notFound") };
+    if (batch.batchNumber?.trim() && batch.expiryDate) {
+      return { ok: false, message: t("inventory.batchAlreadyComplete") };
+    }
+    await tx
+      .update(batches)
+      .set({ batchNumber, expiryDate, manufacturer })
+      .where(eq(batches.id, batch.id));
+    await tx.insert(stockMovements).values({
+      pharmacyId: pharmacy.id,
+      branchId: branch.id,
+      productId: batch.productId,
+      batchId: batch.id,
+      type: "adjustment",
+      quantity: 0,
+      reason: BATCH_COMPLETED_REASON,
+      userId: user.id,
+    });
+    return { ok: true, message: t("inventory.batchCompleted") };
+  });
+
+  if (result.ok) {
+    revalidateStockPages();
+    revalidatePath("/inventory/alerts");
+    revalidatePath("/inventory/alerts/batches");
+  }
+  return result;
 }

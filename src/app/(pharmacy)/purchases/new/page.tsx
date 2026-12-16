@@ -4,9 +4,11 @@ import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import { getDb } from "@/db";
-import { products, suppliers } from "@/db/schema";
+import { drugTmtProducts, products, suppliers } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
+import { pickManufacturer } from "@/lib/batch-details";
+import { isDrugClass } from "@/lib/legal-class-labels";
 import { pageTitle } from "@/lib/metadata";
 import { PurchaseForm } from "../purchase-form";
 
@@ -17,7 +19,7 @@ export default async function NewPurchasePage() {
   const t = await getT();
   const db = await getDb();
 
-  const [supplierOptions, productOptions] = await Promise.all([
+  const [supplierOptions, productRows] = await Promise.all([
     db
       .select({ id: suppliers.id, name: suppliers.name })
       .from(suppliers)
@@ -30,11 +32,20 @@ export default async function NewPurchasePage() {
         strength: products.strength,
         unit: products.unit,
         costPrice: products.costPrice,
+        legalClass: products.legalClass,
+        manufacturer: products.manufacturer,
+        tmtManufacturer: drugTmtProducts.manufacturer,
       })
       .from(products)
+      .leftJoin(drugTmtProducts, eq(drugTmtProducts.tpuId, products.tpuId))
       .where(and(eq(products.pharmacyId, pharmacy.id), eq(products.isActive, true)))
       .orderBy(asc(products.name)),
   ]);
+  const productOptions = productRows.map(({ legalClass, manufacturer, tmtManufacturer, ...row }) => ({
+    ...row,
+    isDrug: isDrugClass(legalClass),
+    manufacturer: pickManufacturer(tmtManufacturer, manufacturer),
+  }));
 
   return (
     <>

@@ -8,10 +8,12 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { PageHeader } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { products, purchaseItems, purchases, suppliers } from "@/db/schema";
+import { drugTmtProducts, products, purchaseItems, purchases, suppliers } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
+import { pickManufacturer } from "@/lib/batch-details";
 import { branchScope, inScope } from "@/lib/branches";
+import { isDrugClass } from "@/lib/legal-class-labels";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
 import { round2 } from "@/lib/utils";
@@ -64,6 +66,10 @@ export default async function PurchaseDetailPage({
       unit: products.unit,
       batchNumber: purchaseItems.batchNumber,
       expiryDate: purchaseItems.expiryDate,
+      manufacturer: purchaseItems.manufacturer,
+      legalClass: products.legalClass,
+      productManufacturer: products.manufacturer,
+      tmtManufacturer: drugTmtProducts.manufacturer,
       quantity: purchaseItems.quantity,
       costPrice: purchaseItems.costPrice,
     })
@@ -72,6 +78,7 @@ export default async function PurchaseDetailPage({
       products,
       and(eq(products.id, purchaseItems.productId), eq(products.pharmacyId, pharmacy.id)),
     )
+    .leftJoin(drugTmtProducts, eq(drugTmtProducts.tpuId, products.tpuId))
     .where(eq(purchaseItems.purchaseId, purchase.id))
     .orderBy(asc(products.name), asc(purchaseItems.id));
 
@@ -117,6 +124,10 @@ export default async function PurchaseDetailPage({
                 quantity: line.quantity,
                 batchNumber: line.batchNumber,
                 expiryDate: line.expiryDate,
+                manufacturer:
+                  line.manufacturer ??
+                  pickManufacturer(line.tmtManufacturer, line.productManufacturer),
+                isDrug: isDrugClass(line.legalClass),
               }))}
             />
           </>
@@ -153,6 +164,7 @@ export default async function PurchaseDetailPage({
             <TH>{t("purchases.product")}</TH>
             <TH>{t("purchases.batchNumber")}</TH>
             <TH>{t("purchases.expiryDate")}</TH>
+            <TH>{t("purchases.manufacturer")}</TH>
             <TH className="text-right">{t("common.quantity")}</TH>
             <TH className="text-right">{t("purchases.costPrice")}</TH>
             <TH className="text-right">{t("purchases.lineTotal")}</TH>
@@ -164,6 +176,7 @@ export default async function PurchaseDetailPage({
               <TD className="font-medium">{line.productName}</TD>
               <TD>{line.batchNumber ?? "—"}</TD>
               <TD className="whitespace-nowrap">{f.day(line.expiryDate)}</TD>
+              <TD>{line.manufacturer ?? "—"}</TD>
               <TD className="text-right whitespace-nowrap tabular-nums">
                 {f.number(line.quantity)} {line.unit}
               </TD>
@@ -176,7 +189,7 @@ export default async function PurchaseDetailPage({
         </TBody>
         <tfoot className="border-t border-border bg-muted/50">
           <tr>
-            <TD colSpan={5} className="text-right font-medium">
+            <TD colSpan={6} className="text-right font-medium">
               {t("purchases.orderTotal")}
             </TD>
             <TD className="text-right text-base font-semibold tabular-nums">

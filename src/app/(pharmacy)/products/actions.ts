@@ -5,14 +5,20 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
+  FLAG_OVERRIDE_MODES,
+  LEGAL_CLASSES,
+  REGULATORY_FLAGS,
   batches,
   categories,
   drugTmtProducts,
+  productFlagOverrides,
   productImages,
   products,
   purchaseItems,
   saleItems,
+  type RegulatoryFlag,
 } from "@/db/schema";
+import type { Tx } from "@/db";
 import { searchTmtProducts, type TmtSearchResult } from "@/lib/drug-database";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
@@ -20,16 +26,73 @@ import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { MAX_PRODUCT_PHOTOS } from "@/lib/product-images";
+import { getFormat } from "@/lib/format-server";
 import { productSchema } from "@/lib/product-input";
 import { StorageNotConfiguredError, deleteFile, putFile } from "@/lib/storage";
 import { addBatch } from "@/lib/stock";
-import { formToObject, optionalId, requiredId, requiredText } from "@/lib/validation";
+import { formToObject, optionalDate, optionalId, optionalText, requiredId, requiredText } from "@/lib/validation";
+import { todayInTimezone } from "@/lib/dates";
+import { setLegalClass } from "@/lib/legal-class";
 import { isForeignKeyViolation, isUniqueViolation } from "@/lib/db-error";
 
 /** Pages that list products or their stock. */
 function revalidateProductPages() {
   revalidatePath("/products");
   revalidatePath("/inventory");
+}
+
+/** Form value of a flag's override select: automatic, always on or always off. */
+const FLAG_CHOICES = ["auto", ...FLAG_OVERRIDE_MODES] as const;
+
+/** The legal class part of the product form; only an admin's is applied. */
+const legalClassSchema = z.object({
+  legalClass: z.enum(LEGAL_CLASSES, { error: "legalClass.invalid" }),
+  legalClassFrom: optionalDate,
+  legalClassNote: optionalText(200),
+  ...(Object.fromEntries(
+    REGULATORY_FLAGS.map((flag) => [`flag_${flag}`, z.enum(FLAG_CHOICES).default("auto")]),
+  ) as Record<`flag_${RegulatoryFlag}`, z.ZodDefault<z.ZodEnum<{ [K in (typeof FLAG_CHOICES)[number]]: K }>>>),
+});
+
+/** A legal class date before the product's last change; rolls the save back. */
+class ClassDateError extends Error {
+  constructor(readonly productName: string, readonly lastChange: string) {
+    super("beforeLastChange");
+  }
+}
+
+/** Writes the product's flag overrides: "auto" removes one, add/remove sets it. */
+async function saveFlagOverrides(
+  tx: Tx,
+  pharmacyId: string,
+  productId: string,
+  userId: string,
+  choices: Record<RegulatoryFlag, (typeof FLAG_CHOICES)[number]>,
+) {
+  for (const flag of REGULATORY_FLAGS) {
+    const choice = choices[flag];
+    if (choice === "auto") {
+      await tx
+        .delete(productFlagOverrides)
+        .where(
+          and(
+            eq(productFlagOverrides.pharmacyId, pharmacyId),
+            eq(productFlagOverrides.productId, productId),
+            eq(productFlagOverrides.flag, flag),
+          ),
+        );
+    } else {
+      await tx
+        .insert(productFlagOverrides)
+        .values({ pharmacyId, productId, flag, mode: choice, setBy: userId })
+        .onConflictDoUpdate({
+          target: [productFlagOverrides.productId, productFlagOverrides.flag],
+          set: { mode: choice, setBy: userId, createdAt: sql`now()` },
+          // Only when the mode changes, so "set by" stays with whoever chose it.
+          setWhere: ne(productFlagOverrides.mode, choice),
+        });
+    }
+  }
 }
 
 /**
@@ -50,6 +113,14 @@ export async function saveProduct(formData: FormData): Promise<ActionState> {
   }
   const { id, unit, openingQuantity, openingBatchNumber, openingExpiryDate, ...rest } =
     parsed.data;
+  // The legal class and flags are an admin's to set; others' forms do not show them.
+  const isAdmin = user.role === "admin";
+  const classInput = isAdmin ? legalClassSchema.safeParse(formToObject(formData)) : null;
+  if (classInput && !classInput.success) {
+    return { ok: false, fieldErrors: fieldErrorsFrom(classInput.error, (m) => t(m as MessageKey)) };
+  }
+  const legal = classInput?.data ?? null;
+  const today = todayInTimezone(pharmacy.timezone);
   const values = {
     ...rest,
     unit: unit ?? "pcs",
@@ -116,35 +187,78 @@ export async function saveProduct(formData: FormData): Promise<ActionState> {
     }
   }
 
-  let productId = id;
-  if (id) {
-    const updated = await db
-      .update(products)
-      .set(values)
-      .where(and(eq(products.id, id), eq(products.pharmacyId, pharmacy.id)))
-      .returning({ id: products.id });
-    if (updated.length === 0) return { ok: false, message: t("common.notFound") };
-  } else {
-    productId = await db.transaction(async (tx) => {
-      const [product] = await tx
-        .insert(products)
-        .values({ ...values, pharmacyId: pharmacy.id })
-        .returning({ id: products.id });
-      if (openingQuantity > 0) {
-        await addBatch(tx, {
-          pharmacyId: pharmacy.id,
-          branchId: branch.id,
-          productId: product.id,
-          quantity: openingQuantity,
-          costPrice: values.costPrice,
-          batchNumber: openingBatchNumber,
-          expiryDate: openingExpiryDate,
-          type: "opening",
-          userId: user.id,
-        });
-      }
-      return product.id;
+  // Class and flags are saved with the product, or not at all.
+  const applyLegal = async (tx: Tx, productId: string) => {
+    if (!legal) return;
+    const result = await setLegalClass(tx, {
+      pharmacyId: pharmacy.id,
+      productIds: [productId],
+      legalClass: legal.legalClass,
+      validFrom: legal.legalClassFrom ?? today,
+      today,
+      note: legal.legalClassNote,
+      userId: user.id,
     });
+    if (!result.ok && result.reason === "beforeLastChange") {
+      throw new ClassDateError(result.productName, result.lastChange);
+    }
+    await saveFlagOverrides(
+      tx,
+      pharmacy.id,
+      productId,
+      user.id,
+      Object.fromEntries(REGULATORY_FLAGS.map((flag) => [flag, legal[`flag_${flag}`]])) as Record<
+        RegulatoryFlag,
+        (typeof FLAG_CHOICES)[number]
+      >,
+    );
+  };
+
+  let productId = id;
+  try {
+    if (id) {
+      const updated = await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(products)
+          .set(values)
+          .where(and(eq(products.id, id), eq(products.pharmacyId, pharmacy.id)))
+          .returning({ id: products.id });
+        if (rows.length > 0) await applyLegal(tx, id);
+        return rows;
+      });
+      if (updated.length === 0) return { ok: false, message: t("common.notFound") };
+    } else {
+      productId = await db.transaction(async (tx) => {
+        const [product] = await tx
+          .insert(products)
+          .values({ ...values, pharmacyId: pharmacy.id })
+          .returning({ id: products.id });
+        await applyLegal(tx, product.id);
+        if (openingQuantity > 0) {
+          await addBatch(tx, {
+            pharmacyId: pharmacy.id,
+            branchId: branch.id,
+            productId: product.id,
+            quantity: openingQuantity,
+            costPrice: values.costPrice,
+            batchNumber: openingBatchNumber,
+            expiryDate: openingExpiryDate,
+            type: "opening",
+            userId: user.id,
+          });
+        }
+        return product.id;
+      });
+    }
+  } catch (error) {
+    if (!(error instanceof ClassDateError)) throw error;
+    const f = await getFormat(pharmacy);
+    return {
+      ok: false,
+      fieldErrors: {
+        legalClassFrom: t("legalClass.beforeLastChange", { name: error.productName, date: f.day(error.lastChange) }),
+      },
+    };
   }
 
   revalidateProductPages();
@@ -445,4 +559,65 @@ export async function deleteCategory(id: string): Promise<ActionState> {
     .where(and(eq(categories.id, parsedId.data), eq(categories.pharmacyId, pharmacy.id)));
   revalidatePath("/products");
   return { ok: true, message: t("common.deleted") };
+}
+
+/** Most products the bulk class change takes at once. */
+const MAX_BULK_CLASS = 500;
+
+const bulkClassSchema = z.object({
+  legalClass: z.enum(LEGAL_CLASSES, { error: "legalClass.invalid" }),
+  legalClassFrom: optionalDate,
+  legalClassNote: optionalText(200),
+});
+
+/**
+ * Gives every ticked product the same legal class from one date (Products
+ * page, bulk). Admins only. All or nothing: a date before any product's last
+ * change refuses the whole change.
+ */
+export async function bulkSetLegalClass(formData: FormData): Promise<ActionState> {
+  const { user, pharmacy } = await requirePharmacy();
+  const t = await getT();
+  if (user.role !== "admin") return { ok: false, message: t("legalClass.adminOnly") };
+
+  const productIds = [...new Set(formData.getAll("productIds").map(String))];
+  if (productIds.length === 0) return { ok: false, message: t("legalClass.bulkNone") };
+  if (productIds.length > MAX_BULK_CLASS) {
+    return { ok: false, message: t("legalClass.bulkTooMany", { max: MAX_BULK_CLASS }) };
+  }
+  if (!productIds.every((id) => requiredId.safeParse(id).success)) {
+    return { ok: false, message: t("common.notFound") };
+  }
+  const parsed = bulkClassSchema.safeParse(formToObject(formData));
+  if (!parsed.success) {
+    return { ok: false, fieldErrors: fieldErrorsFrom(parsed.error, (m) => t(m as MessageKey)) };
+  }
+
+  const today = todayInTimezone(pharmacy.timezone);
+  const db = await getDb();
+  const result = await db.transaction((tx) =>
+    setLegalClass(tx, {
+      pharmacyId: pharmacy.id,
+      productIds,
+      legalClass: parsed.data.legalClass,
+      validFrom: parsed.data.legalClassFrom ?? today,
+      today,
+      note: parsed.data.legalClassNote,
+      userId: user.id,
+    }),
+  );
+  if (!result.ok) {
+    if (result.reason === "notFound") return { ok: false, message: t("common.notFound") };
+    const f = await getFormat(pharmacy);
+    return {
+      ok: false,
+      fieldErrors: {
+        legalClassFrom: t("legalClass.beforeLastChange", { name: result.productName, date: f.day(result.lastChange) }),
+      },
+    };
+  }
+  revalidateProductPages();
+  revalidatePath("/dashboard");
+  if (result.changed === 0) return { ok: true, message: t("legalClass.bulkUnchanged") };
+  return { ok: true, message: t("legalClass.bulkSaved", { count: result.changed }) };
 }

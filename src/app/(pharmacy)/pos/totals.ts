@@ -15,6 +15,16 @@ export type SalePayload = {
   amountPaid: number;
   /** The open session of this till's drawer; required to take cash. */
   shiftId: string | null;
+  /** Pharmacist on duty chosen for the sale; null = the one who started most recently. */
+  pharmacistId?: string | null;
+  /** Buyer's full name; required when a line goes into ข.ย.10 or ข.ย.11. */
+  buyerName?: string | null;
+  /** Prescriber and patient when the sale is made on a prescription (ข.ย.12). */
+  prescription?: PrescriptionPayload | null;
+  /** A pharmacist's PIN approval to sell a specially controlled drug without a prescription. */
+  waiverToken?: string | null;
+  /** The cashier confirmed the buyer is old enough for a sale limit with a minimum age (tramadol). */
+  buyerAgeConfirmed?: boolean;
   /** Buyer details when the customer asked for a full tax receipt. */
   taxBuyer: {
     buyerName: string;
@@ -24,6 +34,15 @@ export type SalePayload = {
     saveToCustomer: boolean;
     customerId: string | null;
   } | null;
+};
+
+export type PrescriptionPayload = {
+  prescriberName: string;
+  prescriberAddress: string;
+  prescriberLicense: string;
+  patientName: string;
+  patientAge: string;
+  patientAddress: string;
 };
 
 export type SaleTotals = {

@@ -108,6 +108,10 @@ export function OpenShiftForm({
           error={errors.userId}
         />
         <PinInput label={t("cashDrawer.pin")} error={errors.pin} />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="clockToo" className="size-4 accent-primary" />
+          {t("timeClock.clockToo")}
+        </label>
         {previous && (
           <p className="flex gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
             <History className="mt-0.5 size-4 shrink-0" />

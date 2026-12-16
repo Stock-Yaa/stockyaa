@@ -54,6 +54,12 @@ const purchases = {
   cancelConfirm: "Yes, cancel order",
   cancelled: "Order cancelled",
   notOrdered: "This order has already been received or cancelled",
+
+  // Batch details (drug registers)
+  manufacturer: "Manufacturer",
+  batchRequired: "Drugs need a batch number.",
+  expiryRequired: "Drugs need an expiry date.",
+  drugBatchHint: "Drugs (every legal class except \"Not a drug\") need a batch number and expiry date when they are received. They go into the ข.ย.9 register.",
 };
 
 export default purchases;

@@ -3,6 +3,7 @@
 import {
   AlarmClock,
   ArrowLeftRight,
+  Banknote,
   Bell,
   Bot,
   Boxes,
@@ -13,18 +14,26 @@ import {
   ChartLine,
   ChartSpline,
   CircleUser,
+  CalendarDays,
+  CalendarOff,
+  Clock,
   ClipboardList,
   Contact,
   CreditCard,
   FileUp,
+  HandCoins,
   History,
   House,
+  IdCard,
   Layers,
   LogOut,
   Menu,
   MessagesSquare,
   Pill,
+  NotebookTabs,
+  PartyPopper,
   Plug,
+  Scale,
   ReceiptText,
   Settings,
   Settings2,
@@ -32,6 +41,8 @@ import {
   Send,
   ShoppingBasket,
   ShoppingCart,
+  SlidersHorizontal,
+  Stethoscope,
   Star,
   Store,
   Tags,
@@ -66,6 +77,7 @@ const PHARMACY_NAV: NavEntry[] = [
       { href: "/sales", label: "nav.salesHistory", icon: History },
       { href: "/dispensed-labels", label: "nav.printedLabels", icon: Tags, managersOnly: true },
       { href: "/cash-drawer", label: "nav.cashDrawer", icon: Calculator },
+      { href: "/duty", label: "nav.duty", icon: Stethoscope },
     ],
   },
   {
@@ -109,6 +121,7 @@ const PHARMACY_NAV: NavEntry[] = [
     icon: ChartLine,
     items: [
       { href: "/reports", label: "nav.reports", icon: ChartColumn },
+      { href: "/registers", label: "nav.registers", icon: NotebookTabs, pharmacistsOnly: true },
       { href: "/expenses", label: "nav.expenses", icon: ReceiptText },
     ],
   },
@@ -120,6 +133,20 @@ const PHARMACY_NAV: NavEntry[] = [
       { href: "/ai/forecast", label: "nav.demandForecast", icon: ChartSpline },
       { href: "/ai/anomalies", label: "nav.anomalies", icon: ShieldAlert },
       { href: "/ai/analytics", label: "nav.aiAnalytics", icon: Bot },
+    ],
+  },
+  {
+    label: "nav.groupStaff",
+    icon: IdCard,
+    items: [
+      { href: "/staff", label: "nav.staffList", icon: UsersRound, adminOnly: true },
+      { href: "/staff/roster", label: "nav.roster", icon: CalendarDays },
+      { href: "/staff/time", label: "nav.timeClock", icon: Clock },
+      { href: "/staff/leave", label: "nav.leave", icon: CalendarOff },
+      { href: "/staff/holidays", label: "nav.holidays", icon: PartyPopper, adminOnly: true },
+      { href: "/staff/commission", label: "nav.commission", icon: HandCoins },
+      { href: "/staff/payroll", label: "nav.payroll", icon: Banknote },
+      { href: "/staff/settings", label: "nav.payrollSettings", icon: SlidersHorizontal, adminOnly: true },
     ],
   },
   {
@@ -159,6 +186,7 @@ const PLATFORM_NAV: NavEntry[] = [
       { href: "/superadmin/payments", label: "nav.payments", icon: Wallet },
       { href: "/superadmin/plans", label: "nav.plans", icon: Layers },
       { href: "/superadmin/drug-database", label: "nav.drugDatabase", icon: Pill },
+      { href: "/superadmin/drug-rules", label: "nav.drugRules", icon: Scale },
       { href: "/superadmin/stripe", label: "nav.stripe", icon: Plug },
     ],
   },
@@ -173,11 +201,12 @@ const PLATFORM_NAV: NavEntry[] = [
  * The pharmacy menu for this user: staff lose the admin-only links, and a
  * single-branch pharmacy loses the links that only make sense with several.
  */
-function pharmacyNav(role: string, multiBranch: boolean): NavEntry[] {
+function pharmacyNav(role: string, multiBranch: boolean, pharmacist: boolean): NavEntry[] {
   const isAdmin = role === "admin";
   const visible = (link: NavLink) =>
     (isAdmin || !link.adminOnly) &&
     (isAdmin || role === "manager" || !link.managersOnly) &&
+    (isAdmin || role === "manager" || pharmacist || !link.pharmacistsOnly) &&
     (multiBranch || !link.multiBranchOnly);
   return PHARMACY_NAV.flatMap((entry): NavEntry[] => {
     if (!("items" in entry)) return visible(entry) ? [entry] : [];
@@ -204,22 +233,25 @@ export function AppShell({
   banner,
   unreadNotifications,
   multiBranch = true,
+  pharmacistsOnDuty,
   children,
 }: {
   variant: "pharmacy" | "platform";
   orgName: string;
-  user: { name: string; role: string };
+  user: { name: string; role: string; pharmacist?: boolean };
   banner?: React.ReactNode;
   /** Shows a bell linking to /notifications, with this many unread. */
   unreadNotifications?: number;
   /** False hides the branch, stock-by-branch and transfer links (Standard plan, one branch). */
   multiBranch?: boolean;
+  /** Names of the pharmacists on duty in the branch; shows the duty status when given. */
+  pharmacistsOnDuty?: string[];
   children: React.ReactNode;
 }) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const entries =
-    variant === "platform" ? PLATFORM_NAV : pharmacyNav(user.role, multiBranch);
+    variant === "platform" ? PLATFORM_NAV : pharmacyNav(user.role, multiBranch, user.pharmacist ?? false);
   const home = variant === "platform" ? "/superadmin" : "/dashboard";
 
   const brand = (
@@ -277,6 +309,7 @@ export function AppShell({
             </p>
             {variant === "pharmacy" && <BranchSwitcher />}
           </div>
+          {pharmacistsOnDuty !== undefined && <DutyStatus names={pharmacistsOnDuty} />}
           {unreadNotifications !== undefined && (
             <Link
               href="/notifications"
@@ -321,5 +354,28 @@ export function AppShell({
         </main>
       </div>
     </div>
+  );
+}
+
+/** "Pharmacist: name" in green, or "No pharmacist" in red; links to the duty page. */
+function DutyStatus({ names }: { names: string[] }) {
+  const t = useT();
+  const label =
+    names.length === 0
+      ? t("duty.topBarOff")
+      : names.length === 1
+        ? t("duty.topBarOn", { name: names[0] })
+        : t("duty.topBarMore", { name: names[0], count: names.length - 1 });
+  return (
+    <Link
+      href="/duty"
+      title={label}
+      className={`flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+        names.length > 0 ? "bg-success/15 text-success" : "bg-destructive/10 text-destructive"
+      }`}
+    >
+      <Stethoscope className="size-3.5 shrink-0" />
+      <span className="hidden max-w-48 truncate md:inline">{label}</span>
+    </Link>
   );
 }

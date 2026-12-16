@@ -254,6 +254,10 @@ function CountResultPanel({
             {t(result.level === "severe" ? "cashDrawer.willBlock" : "cashDrawer.willReview")}
           </p>
         )}
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="clockOutToo" className="size-4 accent-primary" />
+          {t("timeClock.clockOutToo")}
+        </label>
         <div className="flex flex-wrap justify-end gap-2">
           {result.canRecount && (
             <Button variant="outline" onClick={onRecount} disabled={pending}>
