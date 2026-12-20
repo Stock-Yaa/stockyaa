@@ -9,6 +9,7 @@ import {
   NotebookPen,
   Clock,
   CreditCard,
+  Inbox,
   Package,
   PackageX,
   Percent,
@@ -78,6 +79,8 @@ const ICONS: Record<NotificationType, { icon: typeof Package; className: string 
   incomplete_batches: { icon: ClipboardPen, className: "text-warning" },
   registers_unprinted: { icon: NotebookPen, className: "text-warning" },
   unapproved_overtime: { icon: Clock, className: "text-warning" },
+  stock_request: { icon: Inbox, className: "text-info" },
+  stock_request_answered: { icon: Inbox, className: "text-info" },
 };
 
 /**

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, ne, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne } from "drizzle-orm";
 import type { DbOrTx } from "@/db";
 import {
   openingHourDates,
@@ -15,6 +15,7 @@ import {
   type RosterEntry,
   type StaffPosition,
 } from "@/db/schema";
+import { worksInBranch } from "./branches";
 import { isPharmacist } from "./pharmacist-duty";
 import type { PayrollRules } from "./payroll-rules";
 import {
@@ -72,7 +73,7 @@ export async function rosterStaff(
         eq(users.pharmacyId, pharmacyId),
         eq(users.isActive, true),
         ne(users.role, "superadmin"),
-        or(eq(users.role, "admin"), eq(users.branchId, branchId)),
+        worksInBranch(branchId),
       ),
     )
     .orderBy(asc(users.name));

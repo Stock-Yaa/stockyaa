@@ -1,4 +1,4 @@
-import { and, eq, ne, or, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { Banknote, Receipt } from "lucide-react";
 import Link from "next/link";
 import type { getDb } from "@/db";
@@ -6,6 +6,7 @@ import { users, type Branch, type Pharmacy } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import type { getT } from "@/i18n/server";
 import type { SessionUser } from "@/lib/auth";
+import { worksInBranch } from "@/lib/branches";
 import type { ShiftActivity } from "@/lib/cash-drawer";
 import type { Format } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ export async function drawerStaff(ctx: Pick<Ctx, "db" | "pharmacy" | "branch">):
         eq(users.pharmacyId, ctx.pharmacy.id),
         eq(users.isActive, true),
         ne(users.role, "superadmin"),
-        or(eq(users.role, "admin"), eq(users.branchId, ctx.branch.id)),
+        worksInBranch(ctx.branch.id),
       ),
     )
     .orderBy(users.name);

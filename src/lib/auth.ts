@@ -8,6 +8,7 @@ import { getDb } from "@/db";
 import {
   branches as branchesTable,
   pharmacies,
+  userBranches,
   users,
   type Branch,
   type Pharmacy,
@@ -15,7 +16,7 @@ import {
 } from "@/db/schema";
 
 const SESSION_COOKIE = "stockyaa_session";
-/** The branch an admin last switched to (staff always work in their own). */
+/** The branch last switched to in this browser; ignored when the user does not work there. */
 export const BRANCH_COOKIE = "stockyaa_branch";
 const SESSION_DAYS = 7;
 
@@ -131,10 +132,20 @@ const loadActiveBranches = cache(async (pharmacyId: string) => {
   return rows.filter((b) => b.isActive);
 });
 
+/** Branches a manager or staff member works in besides their main one. */
+const loadOtherBranchIds = cache(async (userId: string) => {
+  const db = await getDb();
+  const rows = await db
+    .select({ branchId: userBranches.branchId })
+    .from(userBranches)
+    .where(eq(userBranches.userId, userId));
+  return rows.map((r) => r.branchId);
+});
+
 /**
  * Use at the top of every pharmacy page and server action. Returns the
  * signed-in user, their pharmacy and the branch they are working in, plus the
- * branches they may switch to (only their own for staff). All queries must be
+ * active branches they may switch to (for managers and staff, those assigned to them). All queries must be
  * scoped to `pharmacy.id`, and queries on branch data (stock, sales,
  * purchases, cash) also to `branch.id`. Redirects to /subscription when the
  * pharmacy is suspended or its subscription has lapsed, unless
@@ -152,16 +163,16 @@ export async function requirePharmacy(options: { allowInactive?: boolean } = {})
   if (!pharmacy) redirect("/login");
 
   const active = await loadActiveBranches(pharmacy.id);
-  let branch: Branch | undefined;
-  let available: Branch[];
-  if (user.role === "admin") {
-    const chosen = (await cookies()).get(BRANCH_COOKIE)?.value;
-    branch = active.find((b) => b.id === chosen) ?? active[0];
-    available = active;
-  } else {
-    branch = active.find((b) => b.id === user.branchId);
-    available = branch ? [branch] : [];
+  let available = active;
+  if (user.role !== "admin") {
+    const assigned = new Set([user.branchId, ...(await loadOtherBranchIds(user.id))]);
+    available = active.filter((b) => assigned.has(b.id));
   }
+  const chosen = (await cookies()).get(BRANCH_COOKIE)?.value;
+  const branch =
+    available.find((b) => b.id === chosen) ??
+    available.find((b) => b.id === user.branchId) ??
+    available[0];
   // A staff member without a working branch, or a pharmacy without any.
   if (!branch) redirect("/no-branch");
 

@@ -4,7 +4,7 @@ import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { branches, cashShifts, pharmacies, stockTransfers, users } from "@/db/schema";
+import { branches, cashShifts, pharmacies, stockRequests, stockTransfers, users } from "@/db/schema";
 import type { MessageKey, TranslateVars } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
@@ -122,8 +122,9 @@ const activeArgs = z.tuple([requiredId, z.boolean()]);
 
 /**
  * Activates or deactivates a branch. Deactivating keeps all its history but is
- * refused while work is still open there: it is the last active branch, staff
- * still work in it, its cash drawer is open, or transfers are on their way.
+ * refused while work is still open there: it is the last active branch, it is
+ * someone's main branch, its cash drawer is open, transfers are on their way or
+ * stock requests wait for an answer.
  */
 export async function setBranchActive(id: string, isActive: boolean): Promise<ActionState> {
   const { user, pharmacy } = await requirePharmacy();
@@ -184,6 +185,15 @@ export async function setBranchActive(id: string, isActive: boolean): Promise<Ac
         ),
       );
       if (inTransit > 0) return { key: "branches.hasTransfers" };
+      const waiting = await tx.$count(
+        stockRequests,
+        and(
+          eq(stockRequests.pharmacyId, pharmacy.id),
+          eq(stockRequests.status, "pending"),
+          or(eq(stockRequests.fromBranchId, branch.id), eq(stockRequests.toBranchId, branch.id)),
+        ),
+      );
+      if (waiting > 0) return { key: "branches.hasRequests" };
     }
 
     await tx.update(branches).set({ isActive: active }).where(eq(branches.id, branch.id));

@@ -14,7 +14,9 @@ export type UserRow = {
   name: string;
   email: string;
   role: "admin" | "manager" | "staff";
+  /** Main branch; null for admins. */
   branchId: string | null;
+  otherBranchIds: string[];
   pharmacistLicense: string | null;
 };
 
@@ -43,6 +45,7 @@ function UserForm({
   const t = useT();
   const { onSubmit, pending, errors } = useFormAction(saveUser, { onSuccess: onDone });
   const [role, setRole] = useState<UserRow["role"]>(user?.role ?? "staff");
+  const [mainBranchId, setMainBranchId] = useState(user?.branchId ?? defaultBranchId);
 
   return (
     <form onSubmit={onSubmit} className="grid gap-4">
@@ -98,16 +101,17 @@ function UserForm({
       </Field>
       {role !== "admin" && (
         <Field
-          label={t("users.branch")}
+          label={t("users.mainBranch")}
           htmlFor="user-branch"
           error={errors.branchId}
-          hint={t("users.branchHint")}
+          hint={t("users.mainBranchHint")}
           required
         >
           <Select
             id="user-branch"
             name="branchId"
-            defaultValue={user?.branchId ?? defaultBranchId}
+            value={mainBranchId}
+            onChange={(e) => setMainBranchId(e.target.value)}
             required
           >
             {branches.map((b) => (
@@ -117,6 +121,26 @@ function UserForm({
             ))}
           </Select>
         </Field>
+      )}
+      {role !== "admin" && branches.length > 1 && (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5 text-sm font-medium">{t("users.otherBranches")}</legend>
+          {branches
+            .filter((b) => b.id !== mainBranchId)
+            .map((b) => (
+              <label key={b.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  name="otherBranchIds"
+                  value={b.id}
+                  defaultChecked={user?.otherBranchIds.includes(b.id)}
+                  className="size-4 accent-primary"
+                />
+                {b.name}
+              </label>
+            ))}
+          <p className="text-xs text-muted-foreground">{t("users.otherBranchesHint")}</p>
+        </fieldset>
       )}
       <Field
         label={t("users.pharmacistLicense")}

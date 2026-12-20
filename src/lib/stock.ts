@@ -1,7 +1,7 @@
-import { and, asc, eq, gt, gte, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import type { DbOrTx, Tx } from "@/db";
 import { batches, stockMovements } from "@/db/schema";
-import { inScope, type BranchScope } from "./branches";
+import { inScope, listBranches, type BranchScope } from "./branches";
 import { nextDocumentNumber } from "./numbering";
 
 type MovementType = (typeof stockMovements.$inferInsert)["type"];
@@ -43,6 +43,70 @@ export async function getSellableStock(
     )
     .groupBy(batches.productId);
   return new Map(rows.map((r) => [r.productId, r.qty]));
+}
+
+/**
+ * Sellable units of these products (default: all) in each branch, keyed
+ * productId then branchId. Quantities only: every role may see them.
+ */
+export async function stockPerBranch(
+  db: DbOrTx,
+  pharmacyId: string,
+  today: string,
+  productIds?: readonly string[],
+): Promise<Map<string, Map<string, number>>> {
+  if (productIds?.length === 0) return new Map();
+  const rows = await db
+    .select({
+      productId: batches.productId,
+      branchId: batches.branchId,
+      qty: sql<number>`sum(${batches.quantity})`.mapWith(Number),
+    })
+    .from(batches)
+    .where(
+      and(
+        eq(batches.pharmacyId, pharmacyId),
+        productIds ? inArray(batches.productId, [...productIds]) : undefined,
+        gt(batches.quantity, 0),
+        notExpired(today),
+      ),
+    )
+    .groupBy(batches.productId, batches.branchId);
+  const result = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const branches = result.get(row.productId) ?? new Map<string, number>();
+    branches.set(row.branchId, row.qty);
+    result.set(row.productId, branches);
+  }
+  return result;
+}
+
+export type StockElsewhere = { branchId: string; name: string; quantity: number };
+
+/**
+ * Where else these products are in stock: the other active branches with
+ * sellable units, most first. Products that no other branch has are absent.
+ */
+export async function stockElsewhere(
+  db: DbOrTx,
+  pharmacyId: string,
+  branchId: string,
+  today: string,
+  productIds: readonly string[],
+): Promise<Map<string, StockElsewhere[]>> {
+  if (productIds.length === 0) return new Map();
+  const others = (await listBranches(db, pharmacyId)).filter((b) => b.isActive && b.id !== branchId);
+  if (others.length === 0) return new Map();
+  const stock = await stockPerBranch(db, pharmacyId, today, productIds);
+  const result = new Map<string, StockElsewhere[]>();
+  for (const [productId, perBranch] of stock) {
+    const list = others
+      .map((b) => ({ branchId: b.id, name: b.name, quantity: perBranch.get(b.id) ?? 0 }))
+      .filter((b) => b.quantity > 0)
+      .sort((a, b) => b.quantity - a.quantity);
+    if (list.length > 0) result.set(productId, list);
+  }
+  return result;
 }
 
 /**

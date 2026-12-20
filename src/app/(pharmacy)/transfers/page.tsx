@@ -1,6 +1,6 @@
 import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { ArrowRight, Plus, Send } from "lucide-react";
+import { ArrowRight, Inbox, Plus, Send } from "lucide-react";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
 import { TRANSFER_STATUSES, branches, stockTransferItems, stockTransfers } from "@/db/schema";
 import { getT } from "@/i18n/server";
-import { canSwitchBranch } from "@/lib/active-branch";
+import { canSwitchBranch, isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { requireBranchFeatures } from "@/lib/branch-features";
 import { getFormat } from "@/lib/format-server";
@@ -44,6 +44,8 @@ export default async function TransfersPage({
   const status = TRANSFER_STATUSES.find((s) => s === params.status);
   const canWiden = canSwitchBranch(user) && available.length > 1;
   const all = canWiden && params.scope === "all";
+  // Staff see how many units move between branches, not what they cost.
+  const showCost = isManager(user);
   const dir = all ? undefined : params.dir === "in" || params.dir === "out" ? params.dir : undefined;
   const pattern = params.q ? likePattern(params.q) : null;
 
@@ -104,6 +106,10 @@ export default async function TransfersPage({
   return (
     <>
       <PageHeader title={t("transfers.title")} description={t("transfers.description")}>
+        <Link href="/transfers/requests" className={buttonClass({ variant: "outline" })}>
+          <Inbox />
+          {t("nav.stockRequests")}
+        </Link>
         <Link href="/transfers/new" className={buttonClass()}>
           <Plus />
           {t("transfers.new")}
@@ -166,7 +172,7 @@ export default async function TransfersPage({
                   {t("transfers.from")} → {t("transfers.to")}
                 </TH>
                 <TH className="text-right">{t("transfers.units")}</TH>
-                <TH className="text-right">{t("transfers.value")}</TH>
+                {showCost && <TH className="text-right">{t("transfers.value")}</TH>}
                 <TH>{t("common.status")}</TH>
               </tr>
             </THead>
@@ -199,7 +205,9 @@ export default async function TransfersPage({
                       </span>
                     </TD>
                     <TD className="text-right tabular-nums">{f.number(sums?.units ?? 0)}</TD>
-                    <TD className="text-right tabular-nums">{f.money(sums?.value ?? 0)}</TD>
+                    {showCost && (
+                      <TD className="text-right tabular-nums">{f.money(sums?.value ?? 0)}</TD>
+                    )}
                     <TD>
                       <Badge tone={TRANSFER_STATUS_TONES[row.status]}>
                         {t(TRANSFER_STATUS_LABELS[row.status])}

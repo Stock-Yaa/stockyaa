@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { DbOrTx } from "@/db";
 import { users, type Branch } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
+import { worksInBranch } from "./branches";
 import { now } from "./time";
 
 /*
@@ -49,7 +50,6 @@ export async function checkPin(
       id: users.id,
       name: users.name,
       role: users.role,
-      branchId: users.branchId,
       isActive: users.isActive,
       pinHash: users.pinHash,
       pinFailures: users.pinFailures,
@@ -61,15 +61,13 @@ export async function checkPin(
         eq(users.id, input.userId),
         eq(users.pharmacyId, input.pharmacyId),
         ne(users.role, "superadmin"),
+        input.branch ? worksInBranch(input.branch.id) : undefined,
       ),
     )
     .limit(1);
   if (!user || !user.isActive) return { ok: false, error: "cashDrawer.pinUserNotFound" };
   const role = user.role === "admin" || user.role === "manager" ? user.role : "staff";
   if (input.managerOnly && role === "staff") return { ok: false, error: "cashDrawer.managerOnly" };
-  if (input.branch && role !== "admin" && user.branchId !== input.branch.id) {
-    return { ok: false, error: "cashDrawer.pinUserNotFound" };
-  }
   if (!user.pinHash) return { ok: false, error: "cashDrawer.pinNotSet" };
   if (user.pinLockedUntil && user.pinLockedUntil > now()) {
     return { ok: false, error: "cashDrawer.pinLocked" };

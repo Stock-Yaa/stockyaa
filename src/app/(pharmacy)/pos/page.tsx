@@ -1,15 +1,15 @@
-import { and, asc, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { categories, customers, products, users } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
-import { branchScope } from "@/lib/branches";
+import { branchScope, worksInBranch } from "@/lib/branches";
 import { getDrawerState, payoutCategories } from "@/lib/cash-drawer";
 import { mainPhotos } from "@/lib/product-images";
 import { addDays, todayInTimezone, zonedDayStart } from "@/lib/dates";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
-import { getNextExpiry, getSellableStock } from "@/lib/stock";
+import { getNextExpiry, getSellableStock, stockElsewhere } from "@/lib/stock";
 import { dutyState, isPharmacist } from "@/lib/pharmacist-duty";
 import { limitFormOf, productFlags } from "@/lib/legal-class";
 import { activeLimitRules } from "@/lib/sale-limit-rules";
@@ -80,12 +80,22 @@ export default async function PosPage() {
         and(
           eq(users.pharmacyId, pharmacy.id),
           eq(users.isActive, true),
-          or(eq(users.role, "admin"), and(eq(users.role, "manager"), eq(users.branchId, branch.id))),
+          inArray(users.role, ["admin", "manager"]),
+          worksInBranch(branch.id),
         ),
       )
       .orderBy(asc(users.name)),
     mainPhotos(db, pharmacy.id),
   ]);
+
+  // Sold out here: which other branches have some (quantities only).
+  const elsewhere = await stockElsewhere(
+    db,
+    pharmacy.id,
+    branch.id,
+    today,
+    productRows.filter((p) => (stock.get(p.id) ?? 0) <= 0).map((p) => p.id),
+  );
 
   // Batches expiring on or before this day get the "expiring soon" badge.
   const soon = addDays(today, pharmacy.expiryAlertDays);
@@ -125,7 +135,7 @@ export default async function PosPage() {
         and(
           eq(users.pharmacyId, pharmacy.id),
           eq(users.isActive, true),
-          or(eq(users.role, "admin"), eq(users.branchId, branch.id)),
+          worksInBranch(branch.id),
         ),
       )
       .orderBy(asc(users.name))
@@ -169,6 +179,7 @@ export default async function PosPage() {
           limitFlags: (flags.get(p.id)?.flags ?? []).filter((flag) => LIMIT_FLAGS.includes(flag)),
           limitForm: limitFormOf(flags.get(p.id)?.dosageForm, p.packVolumeMl, pharmacy.liquidDosageForms),
           stock: stock.get(p.id) ?? 0,
+          elsewhere: elsewhere.get(p.id) ?? [],
           photoId: photos.get(p.id) ?? null,
           nextExpiry: expiry,
           expiresSoon: expiry !== null && expiry <= soon,

@@ -3,6 +3,7 @@ import {
   CalendarX,
   CircleCheck,
   ClipboardPen,
+  Inbox,
   PackageX,
   ShoppingCart,
   TriangleAlert,
@@ -25,6 +26,7 @@ import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
 import { PAGE_SIZE, pageCountOf, parsePage } from "@/lib/pagination";
 import { getBatchesExpiringBetween, getLowStockProducts } from "@/lib/reports";
+import { stockElsewhere, type StockElsewhere } from "@/lib/stock";
 import { AdjustStockButton } from "../adjust-stock-form";
 
 export const generateMetadata = pageTitle("nav.stockAlerts");
@@ -48,6 +50,7 @@ const PER_PAGE = [PAGE_SIZE, 50, 100];
 
 type Alert = {
   key: string;
+  productId: string;
   type: AlertType;
   productName: string;
   details: (string | null)[];
@@ -91,6 +94,7 @@ export default async function StockAlertsPage({
   const alerts: Alert[] = [
     ...lowProducts.map((p) => ({
       key: `product-${p.id}`,
+      productId: p.id,
       type: p.quantity === 0 ? ("out" as const) : ("low" as const),
       productName: p.name,
       details: [p.strength, p.dosageForm],
@@ -105,6 +109,7 @@ export default async function StockAlertsPage({
         ? [
             {
               key: `batch-${b.id}`,
+              productId: b.productId,
               type: b.expiryDate < today ? ("expired" as const) : ("expiring" as const),
               productName: b.productName,
               details: [b.strength, b.dosageForm],
@@ -139,6 +144,14 @@ export default async function StockAlertsPage({
   const pageCount = pageCountOf(shown.length, perPage);
   const start = (Math.min(page, pageCount) - 1) * perPage;
   const rows = shown.slice(start, start + perPage);
+  // Which other branches could help out with the products running short.
+  const elsewhere = await stockElsewhere(
+    db,
+    pharmacy.id,
+    branch.id,
+    today,
+    rows.filter((a) => !a.batch).map((a) => a.productId),
+  );
 
   // A card shows its alert type; clicking the active one goes back to all.
   const cardFilter = (value: AlertType) => {
@@ -293,14 +306,29 @@ export default async function StockAlertsPage({
                     </Badge>
                   </TD>
                   <TD className="text-muted-foreground">
-                    <AlertDetails alert={alert} t={t} f={f} />
+                    <AlertDetails
+                      alert={alert}
+                      elsewhere={alert.batch ? undefined : elsewhere.get(alert.productId)}
+                      t={t}
+                      f={f}
+                    />
                   </TD>
                   <TD className="text-right whitespace-nowrap tabular-nums">
                     {f.number(alert.quantity)}{" "}
                     <span className="text-muted-foreground">{alert.unit}</span>
                   </TD>
                   <TD>
-                    <div className="flex justify-end">
+                    <div className="flex justify-end gap-2">
+                      {!alert.batch && elsewhere.has(alert.productId) && (
+                        <Link
+                          href={`/transfers/requests/new?product=${alert.productId}`}
+                          aria-label={t("stockRequests.requestProduct", { name: alert.productName })}
+                          className={buttonClass({ variant: "outline", size: "sm" })}
+                        >
+                          <Inbox />
+                          {t("stockRequests.request")}
+                        </Link>
+                      )}
                       {alert.batch ? (
                         <AdjustStockButton
                           batch={{
@@ -336,19 +364,34 @@ export default async function StockAlertsPage({
 /** What the alert is about: stock against the reorder level, or the expiry. */
 function AlertDetails({
   alert,
+  elsewhere,
   t,
   f,
 }: {
   alert: Alert;
+  elsewhere?: StockElsewhere[];
   t: Translate;
   f: Format;
 }) {
   if (!alert.batch) {
-    return t("inventory.stockLeft", {
-      quantity: f.number(alert.quantity),
-      unit: alert.unit,
-      level: f.number(alert.reorderLevel),
-    });
+    return (
+      <>
+        <p>
+          {t("inventory.stockLeft", {
+            quantity: f.number(alert.quantity),
+            unit: alert.unit,
+            level: f.number(alert.reorderLevel),
+          })}
+        </p>
+        {elsewhere && (
+          <p className="mt-0.5 text-xs font-medium text-info">
+            {t("stockRequests.elsewhereList", {
+              list: elsewhere.map((b) => `${b.name} ${f.number(b.quantity)}`).join(", "),
+            })}
+          </p>
+        )}
+      </>
+    );
   }
   const days = alert.urgency;
   const date = f.day(alert.batch.expiryDate);

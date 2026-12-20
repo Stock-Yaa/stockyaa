@@ -39,7 +39,7 @@ export default async function NewTransferPage() {
       .orderBy(asc(products.name)),
   ]);
 
-  // Staff only see their own branch elsewhere, but may send to any active one.
+  // Staff work in their own branches, but may send to any active one.
   const destinations = allBranches
     .filter((b) => b.isActive && b.id !== branch.id)
     .map((b) => ({ id: b.id, name: b.name }));

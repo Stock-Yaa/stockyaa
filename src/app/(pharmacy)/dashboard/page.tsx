@@ -20,6 +20,7 @@ import {
   ShoppingCart,
   TrendingUp,
   TriangleAlert,
+  Inbox,
   Truck,
   Undo2,
   UserPlus,
@@ -37,7 +38,7 @@ import { Badge, Card, CardContent, CardHeader, CardTitle } from "@/components/ui
 import { FilterSelect } from "@/components/ui/list-controls";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { stockTransfers } from "@/db/schema";
+import { stockRequests, stockTransfers } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { switchBranchHref } from "@/lib/active-branch";
@@ -366,6 +367,7 @@ export default async function DashboardPage({
     openPurchases,
     activeProducts,
     incomingTransfers,
+    waitingRequests,
     salesByBranch,
     stockByBranch,
   ] = await Promise.all([
@@ -399,6 +401,14 @@ export default async function DashboardPage({
         eq(stockTransfers.pharmacyId, pharmacy.id),
         eq(stockTransfers.status, "in_transit"),
         scope.branchId ? eq(stockTransfers.toBranchId, scope.branchId) : undefined,
+      ),
+    ),
+    db.$count(
+      stockRequests,
+      and(
+        eq(stockRequests.pharmacyId, pharmacy.id),
+        eq(stockRequests.status, "pending"),
+        scope.branchId ? eq(stockRequests.fromBranchId, scope.branchId) : undefined,
       ),
     ),
     allBranches ? getSalesByBranch(db, pharmacy.id, monthRange) : null,
@@ -549,6 +559,25 @@ export default async function DashboardPage({
             className={buttonClass({ variant: "outline" })}
           >
             {t("transfers.viewTransfers")}
+          </Link>
+        </div>
+      )}
+
+      {waitingRequests > 0 && (
+        <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-info/40 bg-info/10 p-4">
+          <Inbox className="size-5 shrink-0 text-info" />
+          <p className="min-w-0 flex-1 text-sm font-medium">
+            {t("stockRequests.waiting", { count: f.number(waitingRequests) })}
+          </p>
+          <Link
+            href={
+              allBranches
+                ? "/transfers/requests?scope=all&status=pending"
+                : "/transfers/requests?dir=in&status=pending"
+            }
+            className={buttonClass({ variant: "outline" })}
+          >
+            {t("stockRequests.view")}
           </Link>
         </div>
       )}

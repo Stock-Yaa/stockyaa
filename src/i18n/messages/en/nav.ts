@@ -39,6 +39,7 @@ const nav = {
   stockMovements: "Stock movements",
   stockAlerts: "Stock alerts",
   stockTransfers: "Stock transfers",
+  stockRequests: "Stock requests",
   stockByBranch: "Stock by branch",
   bulkImport: "Bulk import",
   purchases: "Purchases",

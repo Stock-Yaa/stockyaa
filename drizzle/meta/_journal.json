@@ -218,6 +218,13 @@
       "when": 1797437562050,
       "tag": "0030_staff_national_id",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797774497727,
+      "tag": "0031_staff_branches_stock_requests",
+      "breakpoints": true
     }
   ]
 }

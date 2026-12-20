@@ -1,11 +1,11 @@
 "use server";
 
 import { hash, truncates } from "bcryptjs";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb, type Tx } from "@/db";
-import { branches, pharmacies, users, type Pharmacy } from "@/db/schema";
+import { branches, pharmacies, userBranches, users, type Pharmacy } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
@@ -44,7 +44,9 @@ const userSchema = z.object({
   name: requiredText(100),
   email: requiredEmail,
   role: pharmacyRole,
+  // The main branch; further ones arrive as repeated `otherBranchIds` fields.
   branchId: optionalId,
+  otherBranchIds: z.array(requiredId),
   // Printed with the name on dispensing labels (Thai GPP); blank for non-pharmacists.
   pharmacistLicense: optionalText(50),
   password: z.preprocess((v) => (v === "" ? undefined : v), passwordField.optional()),
@@ -98,16 +100,39 @@ async function adminLimitReached(
 }
 
 /**
+ * Sets the branches a user works in besides their main one. Inactive branches
+ * are not on the form, so an assignment to one is kept for when it reopens.
+ */
+async function setOtherBranches(
+  tx: Tx,
+  userId: string,
+  activeIds: readonly string[],
+  chosen: readonly string[],
+) {
+  if (activeIds.length > 0) {
+    await tx
+      .delete(userBranches)
+      .where(and(eq(userBranches.userId, userId), inArray(userBranches.branchId, [...activeIds])));
+  }
+  if (chosen.length > 0) {
+    await tx.insert(userBranches).values(chosen.map((branchId) => ({ userId, branchId })));
+  }
+}
+
+/**
  * Creates a user (with a password), or updates one when the form carries an
- * `id`. Managers and staff must work in an active branch of the pharmacy;
- * admins work in every branch, so their branch is cleared.
+ * `id`. Managers and staff have an active main branch and may work in more;
+ * admins work in every branch, so their branches are cleared.
  */
 export async function saveUser(formData: FormData): Promise<ActionState> {
   const { user: me, pharmacy } = await requirePharmacy();
   const t = await getT();
   if (!canSwitchBranch(me)) return { ok: false, message: t("common.adminOnly") };
 
-  const parsed = userSchema.safeParse(formToObject(formData));
+  const parsed = userSchema.safeParse({
+    ...formToObject(formData),
+    otherBranchIds: formData.getAll("otherBranchIds"),
+  });
   if (!parsed.success) {
     return {
       ok: false,
@@ -116,6 +141,8 @@ export async function saveUser(formData: FormData): Promise<ActionState> {
   }
   const { id, name, email, role, password, pharmacistLicense } = parsed.data;
   const branchId = role === "admin" ? null : parsed.data.branchId;
+  const otherBranchIds =
+    role === "admin" ? [] : [...new Set(parsed.data.otherBranchIds)].filter((b) => b !== branchId);
   if (!id && !password) return { ok: false, fieldErrors: { password: t("common.required") } };
   if (role !== "admin" && !branchId) {
     return { ok: false, fieldErrors: { branchId: t("users.branchRequired") } };
@@ -126,34 +153,33 @@ export async function saveUser(formData: FormData): Promise<ActionState> {
   const passwordHash = password ? await hash(password, 10) : null;
   try {
     const refusal = await db.transaction(async (tx): Promise<MessageKey | null> => {
-      if (branchId) {
-        const [branch] = await tx
+      const activeIds = (
+        await tx
           .select({ id: branches.id })
           .from(branches)
-          .where(
-            and(
-              eq(branches.id, branchId),
-              eq(branches.pharmacyId, pharmacy.id),
-              eq(branches.isActive, true),
-            ),
-          )
-          .limit(1);
-        if (!branch) return "users.branchRequired";
-      }
+          .where(and(eq(branches.pharmacyId, pharmacy.id), eq(branches.isActive, true)))
+      ).map((b) => b.id);
+      if (branchId && !activeIds.includes(branchId)) return "users.branchRequired";
+      // A branch deactivated while the form was open, or not of this pharmacy.
+      if (otherBranchIds.some((b) => !activeIds.includes(b))) return "common.invalidChoice";
 
       if (!id) {
         if (role === "admin" && (await adminLimitReached(tx, pharmacy, null))) {
           return "users.adminLimit";
         }
-        await tx.insert(users).values({
-          name,
-          email,
-          role,
-          branchId,
-          pharmacistLicense,
-          passwordHash: passwordHash!,
-          pharmacyId: pharmacy.id,
-        });
+        const [created] = await tx
+          .insert(users)
+          .values({
+            name,
+            email,
+            role,
+            branchId,
+            pharmacistLicense,
+            passwordHash: passwordHash!,
+            pharmacyId: pharmacy.id,
+          })
+          .returning({ id: users.id });
+        await setOtherBranches(tx, created.id, activeIds, otherBranchIds);
         return null;
       }
 
@@ -181,6 +207,7 @@ export async function saveUser(formData: FormData): Promise<ActionState> {
       }
       // A password typed on the edit form is ignored: resetting has its own dialog.
       await tx.update(users).set({ name, email, role, branchId, pharmacistLicense }).where(eq(users.id, id));
+      await setOtherBranches(tx, id, activeIds, otherBranchIds);
       // Without a licence number they are no longer a pharmacist on duty.
       if (!pharmacistLicense?.trim()) {
         await endDuty(tx, { pharmacyId: pharmacy.id, userId: id, how: "license", by: me.id });

@@ -28,6 +28,8 @@ const URGENCY_ORDER: NotificationType[] = [
   "subscription_ended",
   "cash_review",
   "price_discount",
+  "stock_request",
+  "stock_request_answered",
   "out_of_stock",
   "expired",
   "low_stock",
@@ -107,6 +109,17 @@ const TEXT: Record<NotificationType, { title: MessageKey; body: MessageKey; href
     body: "roster.otNotifyBody",
     href: "/staff/time",
   },
+  // Both link to the request itself; the answer says sent or declined (see describe).
+  stock_request: {
+    title: "stockRequests.notifyTitle",
+    body: "stockRequests.notifyTitle",
+    href: "/transfers/requests",
+  },
+  stock_request_answered: {
+    title: "stockRequests.notifySentTitle",
+    body: "stockRequests.notifyDeclinedBody",
+    href: "/transfers/requests",
+  },
   // Links to the sale itself (see describe).
   price_discount: {
     title: "notifications.priceDiscountTitle",
@@ -161,6 +174,19 @@ function describe(n: Notification, t: Translate, f: Format) {
     };
     const href = typeof d.saleId === "string" ? `/sales/${d.saleId}` : text.href;
     return { title: t(text.title, discount), body: t(text.body, discount), href };
+  }
+  if (n.type === "stock_request" || n.type === "stock_request_answered") {
+    const request = {
+      branch: String(d.branch ?? ""),
+      items: String(d.items ?? ""),
+      reason: String(d.reason ?? ""),
+    };
+    const declined = d.status === "declined";
+    return {
+      title: t(declined ? "stockRequests.notifyDeclinedTitle" : text.title, request),
+      body: declined && d.reason ? t(text.body, request) : request.items,
+      href: `${text.href}/${d.requestId}`,
+    };
   }
   if (n.type === "registers_unprinted" && typeof d.month === "string") {
     const month = { month: f.monthLong(d.month), quantity: vars.quantity };

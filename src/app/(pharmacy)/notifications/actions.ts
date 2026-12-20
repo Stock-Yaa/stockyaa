@@ -14,8 +14,8 @@ import { requiredId } from "@/lib/validation";
 // The header bell shows the unread count, so refresh the whole layout.
 const revalidate = () => revalidatePath("/", "layout");
 
-// Notifications are read and marked by who the user is (admins: every branch,
-// staff: their own), not by the branch on screen, so no branchChanged check.
+// Marking something read does no harm in another branch than the one on screen
+// (admins see every branch, staff the one they work in), so no branchChanged check.
 
 export async function scanNow(): Promise<ActionState> {
   const { pharmacy } = await requirePharmacy({ allowInactive: true });

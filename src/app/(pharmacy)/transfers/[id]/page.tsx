@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { ArrowLeft, Ban, PackageCheck } from "lucide-react";
+import { ArrowLeft, Ban, Inbox, PackageCheck } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { buttonClass } from "@/components/ui/button";
@@ -9,13 +9,14 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { PageHeader } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { branches, products, stockTransferItems, stockTransfers, users } from "@/db/schema";
+import { branches, products, stockRequests, stockTransferItems, stockTransfers, users } from "@/db/schema";
 import { getT } from "@/i18n/server";
-import { canSwitchBranch } from "@/lib/active-branch";
+import { isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { requireBranchFeatures } from "@/lib/branch-features";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
+import { actsFor } from "@/lib/transfers";
 import { round2 } from "@/lib/utils";
 import { requiredId } from "@/lib/validation";
 import { cancelTransfer, receiveTransfer } from "../actions";
@@ -62,13 +63,14 @@ export default async function TransferDetailPage({
     .where(and(eq(stockTransfers.id, id), eq(stockTransfers.pharmacyId, pharmacy.id)))
     .limit(1);
   if (!transfer) notFound();
-  const admin = canSwitchBranch(user);
-  if (!admin && transfer.fromBranchId !== branch.id && transfer.toBranchId !== branch.id) {
-    notFound();
-  }
+  const isSender = actsFor(user, branch, transfer.fromBranchId);
+  const isReceiver = actsFor(user, branch, transfer.toBranchId);
+  if (!isSender && !isReceiver) notFound();
+  // Staff see the units that move between branches, not what they cost.
+  const showCost = isManager(user);
 
   const people = [transfer.sentBy, transfer.closedBy].filter((v): v is string => v !== null);
-  const [items, names] = await Promise.all([
+  const [items, names, [request]] = await Promise.all([
     db
       .select({
         id: stockTransferItems.id,
@@ -93,13 +95,19 @@ export default async function TransferDetailPage({
           .select({ id: users.id, name: users.name })
           .from(users)
           .where(and(inArray(users.id, people), eq(users.pharmacyId, pharmacy.id))),
+    // The request this transfer answered, if any.
+    db
+      .select({ id: stockRequests.id })
+      .from(stockRequests)
+      .where(and(eq(stockRequests.transferId, transfer.id), eq(stockRequests.pharmacyId, pharmacy.id)))
+      .limit(1),
   ]);
   const nameOf = (userId: string | null) =>
     names.find((u) => u.id === userId)?.name ?? "—";
 
   const inTransit = transfer.status === "in_transit";
-  const canReceive = inTransit && (admin || transfer.toBranchId === branch.id);
-  const canCancel = inTransit && (admin || transfer.fromBranchId === branch.id);
+  const canReceive = inTransit && isReceiver;
+  const canCancel = inTransit && isSender;
   const total = round2(items.reduce((sum, item) => sum + item.quantity * item.costPrice, 0));
   const units = items.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -128,6 +136,15 @@ export default async function TransferDetailPage({
           <ArrowLeft />
           {t("common.back")}
         </Link>
+        {request && (
+          <Link
+            href={`/transfers/requests/${request.id}`}
+            className={buttonClass({ variant: "outline" })}
+          >
+            <Inbox />
+            {t("stockRequests.viewRequest")}
+          </Link>
+        )}
         {canCancel && (
           <ConfirmButton
             action={cancelTransfer.bind(null, transfer.id)}
@@ -188,8 +205,8 @@ export default async function TransferDetailPage({
             <TH>{t("transfers.batchNumber")}</TH>
             <TH>{t("transfers.expiryDate")}</TH>
             <TH className="text-right">{t("common.quantity")}</TH>
-            <TH className="text-right">{t("transfers.costPrice")}</TH>
-            <TH className="text-right">{t("transfers.value")}</TH>
+            {showCost && <TH className="text-right">{t("transfers.costPrice")}</TH>}
+            {showCost && <TH className="text-right">{t("transfers.value")}</TH>}
           </tr>
         </THead>
         <TBody>
@@ -203,21 +220,27 @@ export default async function TransferDetailPage({
               <TD className="text-right whitespace-nowrap tabular-nums">
                 {f.number(item.quantity)} {item.unit}
               </TD>
-              <TD className="text-right tabular-nums">{f.money(item.costPrice)}</TD>
-              <TD className="text-right tabular-nums">
-                {f.money(round2(item.quantity * item.costPrice))}
-              </TD>
+              {showCost && (
+                <TD className="text-right tabular-nums">{f.money(item.costPrice)}</TD>
+              )}
+              {showCost && (
+                <TD className="text-right tabular-nums">
+                  {f.money(round2(item.quantity * item.costPrice))}
+                </TD>
+              )}
             </TR>
           ))}
         </TBody>
         <tfoot className="border-t border-border bg-muted/50">
           <tr>
             <TD colSpan={3} className="text-right font-medium">
-              {t("transfers.totalValue")}
+              {t(showCost ? "transfers.totalValue" : "transfers.units")}
             </TD>
             <TD className="text-right font-medium tabular-nums">{f.number(units)}</TD>
-            <TD />
-            <TD className="text-right text-base font-semibold tabular-nums">{f.money(total)}</TD>
+            {showCost && <TD />}
+            {showCost && (
+              <TD className="text-right text-base font-semibold tabular-nums">{f.money(total)}</TD>
+            )}
           </tr>
         </tfoot>
       </Table>

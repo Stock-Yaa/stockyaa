@@ -4,21 +4,16 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { users, type User } from "@/db/schema";
+import { users } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import type { ActionState } from "@/lib/action";
-import { branchChanged } from "@/lib/active-branch";
+import { branchChanged, isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { isUniqueViolation } from "@/lib/db-error";
 import { todayInTimezone, zonedDayStart } from "@/lib/dates";
 import { endDuty, isPharmacist, setPharmacistLock, startDuty } from "@/lib/pharmacist-duty";
 import { checkClockPin, clockIn, clockOut, openEntryOf } from "@/lib/time-clock";
 import { checkbox, formToObject, requiredId } from "@/lib/validation";
-
-/** Admins manage every branch; a manager manages their own. */
-function managesBranch(user: Pick<User, "role" | "branchId">, branchId: string): boolean {
-  return user.role === "admin" || (user.role === "manager" && user.branchId === branchId);
-}
 
 function revalidateDuty() {
   revalidatePath("/duty");
@@ -126,7 +121,7 @@ export async function endDutyAsManager(userId: string, branchId: string): Promis
   const t = await getT();
   if (!idArg.safeParse([userId, branchId]).success) return { ok: false, message: t("common.notFound") };
   if (branchId !== branch.id) return { ok: false, message: t("branches.changedElsewhere") };
-  if (!managesBranch(user, branch.id)) return { ok: false, message: t("duty.notAllowed") };
+  if (!isManager(user)) return { ok: false, message: t("duty.notAllowed") };
   const db = await getDb();
   const ended = await endDuty(db, {
     pharmacyId: pharmacy.id,
@@ -148,7 +143,7 @@ export async function switchPharmacistLock(branchId: string, on: boolean): Promi
   const t = await getT();
   if (!lockArg.safeParse([branchId, on]).success) return { ok: false, message: t("common.notFound") };
   if (branchId !== branch.id) return { ok: false, message: t("branches.changedElsewhere") };
-  if (!managesBranch(user, branch.id)) return { ok: false, message: t("duty.notAllowed") };
+  if (!isManager(user)) return { ok: false, message: t("duty.notAllowed") };
   const db = await getDb();
   await db.transaction((tx) =>
     setPharmacistLock(tx, { pharmacyId: pharmacy.id, branchId: branch.id, on, userId: user.id }),

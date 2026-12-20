@@ -11,6 +11,7 @@ import { REGISTER_FORMS, users, type RegisterForm } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import type { MessageKey } from "@/i18n/messages";
 import { requirePharmacy } from "@/lib/auth";
+import { worksInBranch } from "@/lib/branches";
 import { todayInTimezone } from "@/lib/dates";
 import type { Format } from "@/lib/format";
 import { getFormat } from "@/lib/format-server";
@@ -28,7 +29,7 @@ import {
   type RegisterRow,
 } from "@/lib/register-queries";
 import { REGISTER_TITLE, UNKNOWN_LOT, isSheetForm } from "@/lib/register-rules";
-import { and, asc, eq, isNotNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, ne } from "drizzle-orm";
 import { MarkPrintedButton, SignEntriesBar } from "./register-forms";
 import { resolveRegisterView, viewQuery, type RegisterParams } from "./view";
 
@@ -102,7 +103,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
           eq(users.isActive, true),
           isNotNull(users.pharmacistLicense),
           ne(users.pharmacistLicense, ""),
-          or(eq(users.role, "admin"), eq(users.branchId, view.branch.id)),
+          worksInBranch(view.branch.id),
         ),
       )
       .orderBy(asc(users.name))

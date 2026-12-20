@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { ShieldAlert, ShieldCheck, Stethoscope } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Pagination } from "@/components/ui/list-controls";
@@ -8,7 +8,9 @@ import { getDb } from "@/db";
 import { branches, pharmacistLockChanges, pharmacistSessions, users, type DutyEndReason } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
+import { isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
+import { worksInBranch } from "@/lib/branches";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
 import { pageCountOf, parsePage } from "@/lib/pagination";
@@ -35,7 +37,7 @@ export default async function DutyPage({ searchParams }: { searchParams: Promise
   const { user, pharmacy, branch } = await requirePharmacy();
   const [t, f, db] = await Promise.all([getT(), getFormat(pharmacy), getDb()]);
   const page = parsePage((await searchParams).page);
-  const manages = user.role === "admin" || (user.role === "manager" && user.branchId === branch.id);
+  const manages = isManager(user);
 
   await closeStaleSessions(db, pharmacy.id, pharmacy.timezone);
   const [onDuty, pharmacists, [lock]] = await Promise.all([
@@ -50,7 +52,7 @@ export default async function DutyPage({ searchParams }: { searchParams: Promise
           eq(users.isActive, true),
           isNotNull(users.pharmacistLicense),
           ne(users.pharmacistLicense, ""),
-          or(eq(users.role, "admin"), eq(users.branchId, branch.id)),
+          worksInBranch(branch.id),
         ),
       )
       .orderBy(asc(users.name)),

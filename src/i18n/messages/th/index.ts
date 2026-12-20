@@ -23,6 +23,7 @@ import anomalies from "./anomalies";
 import notifications from "./notifications";
 import branches from "./branches";
 import users from "./users";
+import stockRequests from "./stockRequests";
 import transfers from "./transfers";
 import assistant from "./assistant";
 import aiAnalytics from "./aiAnalytics";
@@ -70,6 +71,7 @@ const messages = {
   notifications,
   branches,
   users,
+  stockRequests,
   transfers,
   assistant,
   aiAnalytics,

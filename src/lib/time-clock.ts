@@ -11,7 +11,7 @@ import {
   type TimeEntry,
 } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
-import { type BranchScope, inScope } from "./branches";
+import { type BranchScope, inScope, worksInBranch } from "./branches";
 import { monthDays } from "./commission";
 import { isUniqueViolation } from "./db-error";
 import { zonedDayStart, zonedRange } from "./dates";
@@ -298,7 +298,7 @@ export async function clockPeople(
         eq(users.pharmacyId, pharmacyId),
         eq(users.isActive, true),
         ne(users.role, "superadmin"),
-        or(eq(users.role, "admin"), eq(users.branchId, branch.id)),
+        worksInBranch(branch.id),
       ),
     )
     .orderBy(asc(users.name));

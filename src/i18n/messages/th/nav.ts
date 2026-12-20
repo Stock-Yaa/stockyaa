@@ -39,6 +39,7 @@ const nav: typeof en = {
   stockMovements: "ความเคลื่อนไหวสต็อก",
   stockAlerts: "แจ้งเตือนสต็อก",
   stockTransfers: "โอนย้ายสต็อก",
+  stockRequests: "คำขอสต็อก",
   stockByBranch: "สต็อกแยกตามสาขา",
   bulkImport: "นำเข้าข้อมูล",
   purchases: "การสั่งซื้อ",

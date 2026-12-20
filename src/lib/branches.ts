@@ -1,7 +1,7 @@
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { DbOrTx } from "@/db";
-import { branches, plans, type Branch, type Pharmacy } from "@/db/schema";
+import { branches, plans, userBranches, users, type Branch, type Pharmacy } from "@/db/schema";
 
 /**
  * Which branches a query covers: one branch, or every branch of the pharmacy
@@ -31,6 +31,37 @@ export function listBranches(db: DbOrTx, pharmacyId: string): Promise<Branch[]> 
     .from(branches)
     .where(eq(branches.pharmacyId, pharmacyId))
     .orderBy(asc(branches.createdAt), asc(branches.name));
+}
+
+/**
+ * SQL condition on `users`: works in this branch. Admins work in every one;
+ * managers and staff in their main branch and any others assigned to them.
+ * For a WHERE clause only. Does not check the pharmacy.
+ */
+export function worksInBranch(branchId: string): SQL {
+  return or(
+    eq(users.role, "admin"),
+    eq(users.branchId, branchId),
+    sql`exists (select 1 from ${userBranches} where ${userBranches.userId} = ${users.id} and ${userBranches.branchId} = ${branchId})`,
+  )!;
+}
+
+/** The branches each user of the pharmacy works in besides their main one, by user id. */
+export async function otherBranchesOfUsers(
+  db: DbOrTx,
+  pharmacyId: string,
+): Promise<Map<string, { id: string; name: string }[]>> {
+  const rows = await db
+    .select({ userId: userBranches.userId, id: branches.id, name: branches.name })
+    .from(userBranches)
+    .innerJoin(branches, eq(branches.id, userBranches.branchId))
+    .where(eq(branches.pharmacyId, pharmacyId))
+    .orderBy(asc(branches.createdAt), asc(branches.name));
+  const byUser = new Map<string, { id: string; name: string }[]>();
+  for (const { userId, ...branch } of rows) {
+    byUser.set(userId, [...(byUser.get(userId) ?? []), branch]);
+  }
+  return byUser;
 }
 
 /**

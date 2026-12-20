@@ -15,9 +15,9 @@ export type PharmacyInfo = {
   priceRules: { memberDiscount: number | null; staffDiscount: number | null };
   /** The branch the user is working in. */
   branch: { id: string; name: string };
-  /** Branches the user may switch to (only their own for staff). */
+  /** Branches the user works in and may switch between. */
   branches: { id: string; name: string }[];
-  /** Admins work in every branch; staff in one. */
+  /** Admins work in every branch and see across them (see lib/active-branch). */
   canSwitchBranch: boolean;
 };
 

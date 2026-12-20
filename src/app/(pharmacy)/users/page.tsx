@@ -10,7 +10,7 @@ import { users } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { canSwitchBranch } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
-import { listBranches, planLimits } from "@/lib/branches";
+import { listBranches, otherBranchesOfUsers, planLimits } from "@/lib/branches";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
 import { ROLE_LABEL } from "@/lib/roles";
@@ -25,7 +25,7 @@ export default async function UsersPage() {
   if (!canSwitchBranch(me)) notFound();
   const [t, f, db] = await Promise.all([getT(), getFormat(pharmacy), getDb()]);
 
-  const [rows, allBranches, { maxAdmins }] = await Promise.all([
+  const [rows, allBranches, { maxAdmins }, otherBranches] = await Promise.all([
     // Explicit columns: the password hash never leaves the database.
     db
       .select({
@@ -45,6 +45,7 @@ export default async function UsersPage() {
       .orderBy(asc(users.createdAt)),
     listBranches(db, pharmacy.id),
     planLimits(db, pharmacy),
+    otherBranchesOfUsers(db, pharmacy.id),
   ]);
 
   const branchById = new Map(allBranches.map((b) => [b.id, b]));
@@ -76,7 +77,12 @@ export default async function UsersPage() {
           {rows.map((row) => {
             const isSelf = row.id === me.id;
             const role = row.role === "admin" || row.role === "manager" ? row.role : "staff";
-            const ownBranch = row.branchId ? branchById.get(row.branchId) : undefined;
+            // The main branch first, then any others.
+            const others = (otherBranches.get(row.id) ?? []).map((b) => b.id);
+            const worksIn = [row.branchId, ...others].flatMap((id) => {
+              const b = id ? branchById.get(id) : undefined;
+              return b ? [`${b.name}${b.isActive ? "" : t("users.inactiveBranch")}`] : [];
+            });
             return (
               <TR key={row.id}>
                 <TD>
@@ -92,9 +98,7 @@ export default async function UsersPage() {
                 <TD>
                   {role === "admin"
                     ? t("users.allBranches")
-                    : ownBranch
-                      ? `${ownBranch.name}${ownBranch.isActive ? "" : t("users.inactiveBranch")}`
-                      : "—"}
+                    : worksIn.join(", ") || "—"}
                 </TD>
                 <TD>
                   <Badge tone={row.isActive ? "success" : "muted"}>
@@ -118,7 +122,7 @@ export default async function UsersPage() {
                 <TD>
                   <div className="flex justify-end gap-1">
                     <UserFormButton
-                      user={{ ...row, role }}
+                      user={{ ...row, role, otherBranchIds: others }}
                       branches={options}
                       defaultBranchId={branch.id}
                       isSelf={isSelf}

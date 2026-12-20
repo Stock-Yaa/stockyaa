@@ -22,7 +22,7 @@ const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () =>
   timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
-// A manager works in one branch like staff, and also runs its cash drawers:
+// A manager works in their assigned branches like staff, and also runs the cash drawers:
 // approves pay-outs, reviews counts and closes forgotten sessions.
 export const USER_ROLES = ["superadmin", "admin", "manager", "staff"] as const;
 export const PHARMACY_STATUSES = ["active", "suspended"] as const;
@@ -81,6 +81,8 @@ export const NOTIFICATION_TYPES = [
   "incomplete_batches",
   "registers_unprinted",
   "unapproved_overtime",
+  "stock_request",
+  "stock_request_answered",
 ] as const;
 // Legal class of a product under the Thai Drug Act (Module 5). Every class
 // except non_drug is a "drug". Chosen by a person; TMT does not carry it.
@@ -160,6 +162,9 @@ export const MOVEMENT_TYPES = [
 // A transfer leaves the sending branch when created and reaches the other
 // branch when received; cancelling one in transit returns the stock.
 export const TRANSFER_STATUSES = ["in_transit", "received", "cancelled"] as const;
+// A branch asks another for stock: pending until the other branch sends it (as a
+// transfer) or declines, or the asking branch withdraws it (cancelled).
+export const STOCK_REQUEST_STATUSES = ["pending", "sent", "declined", "cancelled"] as const;
 // Dispensing label sticker sizes (src/lib/label-layout.ts): presets named as
 // the stickers are sold, or a custom size laid out like the nearest preset.
 export const LABEL_PRESETS = ["standard", "compact", "large", "xl", "custom"] as const;
@@ -338,8 +343,9 @@ export const users = pgTable(
     pharmacyId: uuid("pharmacy_id").references(() => pharmacies.id, {
       onDelete: "cascade",
     }),
-    // The one branch a manager or staff member works in. null for admins, who
-    // work in every branch, and for super admins.
+    // A manager's or staff member's main branch; payroll counts them there. They
+    // may work in more (userBranches). null for admins, who work in every
+    // branch, and for super admins.
     branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     isActive: boolean("is_active").notNull().default(true),
     // bcrypt hash of the 4-6 digit PIN used at the cash drawer; null = no PIN yet.
@@ -356,6 +362,26 @@ export const users = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_email_idx").on(t.email)],
+);
+
+/**
+ * Branches a manager or staff member works in besides their main one
+ * (users.branchId, never repeated here). They switch between them in the header.
+ */
+export const userBranches = pgTable(
+  "user_branches",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.branchId] }),
+    index("user_branches_branch_idx").on(t.branchId),
+  ],
 );
 
 /**
@@ -1791,6 +1817,55 @@ export const stockTransferItems = pgTable(
 );
 
 /**
+ * One branch asking another for stock. Named like a transfer: fromBranch is
+ * asked to send, toBranch needs the stock. Sending it makes a transfer.
+ */
+export const stockRequests = pgTable(
+  "stock_requests",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    fromBranchId: uuid("from_branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    toBranchId: uuid("to_branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    status: text("status", { enum: STOCK_REQUEST_STATUSES }).notNull().default("pending"),
+    notes: text("notes"),
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    // Set when the request is sent, declined or cancelled.
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    declineReason: text("decline_reason"),
+    // The transfer that answered it. Cancelling that transfer reopens the request.
+    transferId: uuid("transfer_id").references(() => stockTransfers.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("stock_requests_pharmacy_idx").on(t.pharmacyId, t.createdAt),
+    index("stock_requests_transfer_idx").on(t.transferId),
+  ],
+);
+
+export const stockRequestItems = pgTable(
+  "stock_request_items",
+  {
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => stockRequests.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
+    // Units asked for; what was really sent is on the transfer.
+    quantity: integer("quantity").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.requestId, t.productId] })],
+);
+
+/**
  * A full tax receipt (Thai ใบกำกับภาษีเต็มรูป) for a sale, with its own running
  * number and the buyer's details as they were when it was issued. One per sale.
  */
@@ -2298,5 +2373,7 @@ export type RegisterEntry = typeof registerEntries.$inferSelect;
 export type SalePrescription = typeof salePrescriptions.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
+export type StockRequestStatus = (typeof STOCK_REQUEST_STATUSES)[number];
+export type StockRequest = typeof stockRequests.$inferSelect;
 export type StockTransfer = typeof stockTransfers.$inferSelect;
 export type StockTransferItem = typeof stockTransferItems.$inferSelect;

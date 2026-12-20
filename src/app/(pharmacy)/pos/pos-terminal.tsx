@@ -5,6 +5,7 @@ import {
   CircleCheck,
   FileText,
   CreditCard,
+  Inbox,
   Landmark,
   Minus,
   PackageSearch,
@@ -35,6 +36,7 @@ import { EmptyState } from "@/components/ui/page";
 import { useLocale, useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
 import { priceFor } from "@/lib/pricing";
+import type { StockElsewhere } from "@/lib/stock";
 import { cn, round2 } from "@/lib/utils";
 import { createPosCustomer, createSale, getDutyState, type DutyState } from "./actions";
 import {
@@ -103,6 +105,8 @@ export type PosProduct = {
   categoryId: string | null;
   /** Sellable (unexpired) units on hand. */
   stock: number;
+  /** Sold out here: the other branches that have some. */
+  elsewhere: StockElsewhere[];
   /** The product's main photo, if it has one. */
   photoId: string | null;
   /** Expiry (YYYY-MM-DD) of the batch FEFO sells from next; null if it never expires. */
@@ -379,7 +383,14 @@ export function PosTerminal({
       return;
     }
     if (product.stock <= 0) {
-      toast.error(t("pos.productOutOfStock", { name: product.name }));
+      toast.error(t("pos.productOutOfStock", { name: product.name }), {
+        description:
+          product.elsewhere.length > 0
+            ? t("stockRequests.elsewhereList", {
+                list: product.elsewhere.map((b) => `${b.name} ${f.number(b.quantity)}`).join(", "),
+              })
+            : undefined,
+      });
       return;
     }
     if ((quantityInCart.get(product.id) ?? 0) >= product.stock) {
@@ -1126,7 +1137,7 @@ function ProductTile({
   const soldOut = product.stock <= 0;
   const details = [product.genericName, product.strength].filter(Boolean).join(" · ");
 
-  return (
+  const tile = (
     <button
       type="button"
       disabled={soldOut}
@@ -1197,6 +1208,37 @@ function ProductTile({
         </span>
       )}
     </button>
+  );
+  if (!soldOut || product.elsewhere.length === 0) return tile;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 [&>button]:flex-1">
+      {tile}
+      <div className="rounded-xl border border-info/40 bg-info/10 px-3 py-2 text-xs">
+        <p className="font-medium">{t("stockRequests.elsewhere")}</p>
+        <ul className="mt-0.5">
+          {product.elsewhere.map((b) => (
+            <li key={b.branchId} className="flex justify-between gap-2">
+              <span className="truncate">{b.name}</span>
+              <span className="shrink-0 font-medium tabular-nums">
+                {f.number(b.quantity)} {product.unit}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {/* In a new tab, so the cart stays as it is. */}
+        <Link
+          href={`/transfers/requests/new?product=${product.id}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("stockRequests.requestProduct", { name: product.name })}
+          className={buttonClass({ variant: "outline", size: "sm", className: "mt-2 w-full" })}
+        >
+          <Inbox />
+          {t("stockRequests.request")}
+        </Link>
+      </div>
+    </div>
   );
 }
 

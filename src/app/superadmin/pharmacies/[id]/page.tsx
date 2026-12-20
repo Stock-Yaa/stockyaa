@@ -234,7 +234,7 @@ export default async function PharmacyDetailPage({
                     <TD className="font-medium">{user.name}</TD>
                     <TD>{user.email}</TD>
                     <TD>{roleLabel(user.role)}</TD>
-                    <TD>{user.branchName ?? t("platform.allBranches")}</TD>
+                    <TD>{user.branchNames ?? t("platform.allBranches")}</TD>
                     <TD>
                       <Badge tone={user.isActive ? "success" : "muted"}>
                         {user.isActive ? t("common.active") : t("common.inactive")}

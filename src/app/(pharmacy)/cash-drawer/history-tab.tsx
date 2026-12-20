@@ -1,4 +1,4 @@
-import { and, count, eq, ne, or } from "drizzle-orm";
+import { and, count, eq, ne } from "drizzle-orm";
 import { Download } from "lucide-react";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Toolbar } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { cashDrawers, cashShifts, users } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
+import { worksInBranch } from "@/lib/branches";
 import { todayInTimezone } from "@/lib/dates";
 import { PAGE_SIZE, pageCountOf, parsePage } from "@/lib/pagination";
 import { cn } from "@/lib/utils";
@@ -58,7 +59,7 @@ export async function HistoryTab({
         and(
           eq(users.pharmacyId, pharmacy.id),
           ne(users.role, "superadmin"),
-          or(eq(users.role, "admin"), eq(users.branchId, branch.id)),
+          worksInBranch(branch.id),
         ),
       )
       .orderBy(users.name),

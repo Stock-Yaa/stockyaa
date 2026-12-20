@@ -11,61 +11,26 @@ import {
   products,
   stockTransferItems,
   stockTransfers,
-  type Branch,
   type StockTransfer,
 } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
-import { branchChanged, canSwitchBranch } from "@/lib/active-branch";
-import { requirePharmacy, type SessionUser } from "@/lib/auth";
+import { branchChanged } from "@/lib/active-branch";
+import { requirePharmacy } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
 import { transferSource } from "@/lib/register-rules";
 import { writeReceiptEntries, type ReceivedLine } from "@/lib/registers";
-import {
-  InsufficientStockError,
-  addBatch,
-  changeBatchQuantity,
-  deductStockFefo,
-  nextTransferReference,
-} from "@/lib/stock";
+import { InsufficientStockError, addBatch, changeBatchQuantity } from "@/lib/stock";
+import { reopenRequestOfTransfer } from "@/lib/stock-requests";
+import { actsFor, quantitiesOf, sendStock, stockLines } from "@/lib/transfers";
 import { formToObject, optionalText, positiveInt, requiredId } from "@/lib/validation";
-
-const MAX_ITEMS = 200;
-const MAX_QUANTITY = 1_000_000;
-
-/** The line items arrive as a JSON string in a hidden field. */
-function parseJson(value: unknown): unknown {
-  if (typeof value !== "string") return undefined;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-}
 
 const transferSchema = z.object({
   toBranchId: requiredId,
   notes: optionalText(),
-  items: z.preprocess(
-    parseJson,
-    z
-      .array(
-        z.object({
-          productId: requiredId,
-          quantity: positiveInt.refine((v) => v <= MAX_QUANTITY, "common.invalidNumber"),
-        }),
-        { error: "transfers.itemsRequired" },
-      )
-      .min(1, "transfers.itemsRequired")
-      .max(MAX_ITEMS, "common.tooLong"),
-  ),
+  items: stockLines(positiveInt),
 });
-
-/** Who may act on a transfer: admins anywhere, staff only in their own branch. */
-function worksIn(user: SessionUser, branch: Branch, branchId: string): boolean {
-  return canSwitchBranch(user) || branch.id === branchId;
-}
 
 /**
  * Sends stock from the current branch to another one. The units leave this
@@ -91,11 +56,7 @@ export async function createTransfer(formData: FormData): Promise<ActionState> {
     return { ok: false, fieldErrors: { toBranchId: t("transfers.sameBranch") } };
   }
 
-  // The same product on two lines is sent as one.
-  const quantities = new Map<string, number>();
-  for (const item of items) {
-    quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
-  }
+  const quantities = quantitiesOf(items);
 
   const db = await getDb();
   const [destination] = await db
@@ -123,45 +84,17 @@ export async function createTransfer(formData: FormData): Promise<ActionState> {
   const today = todayInTimezone(pharmacy.timezone);
   let transferId: string;
   try {
-    transferId = await db.transaction(async (tx) => {
-      const reference = await nextTransferReference(tx, pharmacy.id, today, branch.id);
-      const [transfer] = await tx
-        .insert(stockTransfers)
-        .values({
-          pharmacyId: pharmacy.id,
-          reference,
-          fromBranchId: branch.id,
-          toBranchId,
-          notes,
-          sentBy: user.id,
-        })
-        .returning({ id: stockTransfers.id });
-
-      for (const [productId, quantity] of quantities) {
-        const taken = await deductStockFefo(tx, {
-          pharmacyId: pharmacy.id,
-          branchId: branch.id,
-          productId,
-          quantity,
-          today,
-          type: "transfer_out",
-          referenceId: transfer.id,
-          userId: user.id,
-        });
-        await tx.insert(stockTransferItems).values(
-          taken.map((part) => ({
-            transferId: transfer.id,
-            productId,
-            sourceBatchId: part.batchId,
-            batchNumber: part.batchNumber,
-            expiryDate: part.expiryDate,
-            quantity: part.quantity,
-            costPrice: part.costPrice,
-          })),
-        );
-      }
-      return transfer.id;
-    });
+    transferId = await db.transaction((tx) =>
+      sendStock(tx, {
+        pharmacyId: pharmacy.id,
+        fromBranchId: branch.id,
+        toBranchId,
+        quantities,
+        notes,
+        today,
+        userId: user.id,
+      }),
+    );
   } catch (error) {
     if (error instanceof InsufficientStockError) {
       // Stock on screen was stale; the transaction rolled back, nothing was sent.
@@ -207,7 +140,7 @@ export async function receiveTransfer(id: string): Promise<ActionState> {
     const transfer = await lockInTransit(tx, pharmacy.id, id);
     if (transfer === "missing") return "common.notFound";
     if (transfer === "closed") return "transfers.notInTransit";
-    if (!worksIn(user, branch, transfer.toBranchId)) return "transfers.notAllowedReceive";
+    if (!actsFor(user, branch, transfer.toBranchId)) return "transfers.notAllowedReceive";
 
     // The manufacturer comes from the sending branch's batch, when it still exists.
     const items = await tx
@@ -281,7 +214,7 @@ export async function cancelTransfer(id: string): Promise<ActionState> {
     const transfer = await lockInTransit(tx, pharmacy.id, id);
     if (transfer === "missing") return "common.notFound";
     if (transfer === "closed") return "transfers.notInTransit";
-    if (!worksIn(user, branch, transfer.fromBranchId)) return "transfers.notAllowedCancel";
+    if (!actsFor(user, branch, transfer.fromBranchId)) return "transfers.notAllowedCancel";
 
     const items = await tx
       .select()
@@ -330,6 +263,7 @@ export async function cancelTransfer(id: string): Promise<ActionState> {
       .update(stockTransfers)
       .set({ status: "cancelled", closedBy: user.id, closedAt: new Date() })
       .where(eq(stockTransfers.id, transfer.id));
+    await reopenRequestOfTransfer(tx, pharmacy.id, transfer.id);
     return null;
   });
   if (refusal) return { ok: false, message: t(refusal) };

@@ -30,9 +30,11 @@ const branches = {
   deactivated: "Branch deactivated",
   activated: "Branch activated",
   lastActive: "A pharmacy needs at least one active branch.",
-  hasStaff: "Move the staff of this branch to another branch, or deactivate them, first.",
+  hasStaff: "Give the staff whose main branch is this one another main branch, or deactivate them, first.",
   hasOpenShift: "Close this branch's open cash drawer shift first.",
   hasTransfers: "Receive or cancel the stock transfers in transit to or from this branch first.",
+
+  hasRequests: "Answer or cancel the stock requests waiting to or from this branch first.",
 
   // Staff member without a working branch
   noBranchTitle: "No branch assigned",

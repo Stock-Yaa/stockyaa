@@ -124,7 +124,7 @@ const inventory = {
   noAlerts: "No stock alerts",
   noAlertsHint: "Nothing is low, out of stock, expiring soon or expired. Everything looks good.",
 
-  // Stock by branch (admins)
+  // Stock by branch
   byBranchTitle: "Stock by branch",
   byBranchDescription: "Sellable stock of each product in every branch.",
   byBranchSearch: "Search by product name, generic name or barcode…",

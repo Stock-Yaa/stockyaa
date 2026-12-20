@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 import { useOptionalPharmacy } from "./pharmacy-context";
 
 /**
- * The branch the user is working in, shown in the top bar. Admins of a
- * pharmacy with several branches get a menu to switch; staff see their own.
+ * The branch the user is working in, shown in the top bar. Anyone who works in
+ * several branches gets a menu to switch; staff with one branch see its name.
  * Hidden for an admin whose pharmacy has a single branch.
  */
 export function BranchSwitcher() {
@@ -22,8 +22,8 @@ export function BranchSwitcher() {
   if (!pharmacy) return null;
   const { branch, branches, canSwitchBranch } = pharmacy;
 
-  if (canSwitchBranch && branches.length < 2) return null;
-  if (!canSwitchBranch) {
+  if (branches.length < 2) {
+    if (canSwitchBranch) return null;
     return (
       <span className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
         <MapPin className="size-4 shrink-0" />
