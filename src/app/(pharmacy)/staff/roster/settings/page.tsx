@@ -12,6 +12,7 @@ import { requirePharmacy } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
+import { getPayrollRules } from "@/lib/payroll-rules";
 import { branchSetup } from "@/lib/roster-data";
 import { WEEKDAY_LABEL } from "@/lib/staff-labels";
 import { deleteSpecialDate, deleteStaffingRule, deleteTemplate } from "./actions";
@@ -19,6 +20,7 @@ import {
   DeleteRowButton,
   OpeningHoursForm,
   PharmacistRuleToggle,
+  ScheduleSettingsForm,
   SpecialDateForm,
   StaffingRuleForm,
   TemplateForm,
@@ -39,6 +41,7 @@ export default async function RosterSettingsPage() {
     .from(openingHourDates)
     .where(and(eq(openingHourDates.pharmacyId, pharmacy.id), eq(openingHourDates.branchId, branch.id), gte(openingHourDates.day, today)))
     .orderBy(asc(openingHourDates.day));
+  const { normalHoursDay } = await getPayrollRules(db, pharmacy.id);
   const hours: WeekHours = Object.fromEntries([...setup.weekly.entries()]);
 
   return (
@@ -50,7 +53,7 @@ export default async function RosterSettingsPage() {
         </Link>
       </PageHeader>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card className="p-5">
           <h2 className="font-semibold">{t("roster.openingHours")}</h2>
           <p className="mb-4 text-sm text-muted-foreground">{t("roster.openingHoursHint")}</p>
@@ -82,6 +85,17 @@ export default async function RosterSettingsPage() {
             </ul>
           )}
           <TemplateForm />
+        </Card>
+
+        <Card className="scroll-mt-20 p-5 xl:col-span-2" id="schedule">
+          <h2 className="font-semibold">{t("schedule.settingsTitle")}</h2>
+          <p className="mb-4 text-sm text-muted-foreground">{t("schedule.settingsHint")}</p>
+          <ScheduleSettingsForm
+            daysOff={branch.scheduleDaysOff}
+            maxRun={branch.scheduleMaxRun}
+            breakMinutes={branch.scheduleBreakMinutes}
+            normalHours={normalHoursDay}
+          />
         </Card>
 
         <Card className="p-5 xl:col-span-2">

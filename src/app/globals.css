@@ -48,6 +48,54 @@
   --chart-2: light-dark(#d97706, #d97706);
   --chart-3: light-dark(#6366f1, #6366f1);
   --chart-4: light-dark(#ef4444, #f87171);
+  /* Roster calendar: public holidays, and opening hours nobody covers. */
+  --holiday: light-dark(#f7dc93, #5a4310);
+  --holiday-soft: light-dark(#fffaf0, #1d1a10);
+  --holiday-foreground: light-dark(#6b4300, #fde9b8);
+  --gap: light-dark(#fde8e8, #431a1a);
+  --gap-foreground: light-dark(#b91c1c, #fca5a5);
+  --gap-border: light-dark(#e58a8a, #8a3a3a);
+  /* Leave asked for or approved, in schedules. */
+  --leave: light-dark(#dbe7fb, #1c2f55);
+  --leave-foreground: light-dark(#1e3f86, #b9d0fb);
+  --leave-border: light-dark(#5b84d6, #4a6fb8);
+  /* One colour per person on the roster (personColors in src/lib/roster-calendar.ts). */
+  --person-1: light-dark(#d3eee8, #123b36);
+  --person-1-foreground: light-dark(#0b4a45, #a7ead9);
+  --person-1-border: light-dark(#8fcfc3, #2a6b61);
+  --person-2: light-dark(#e2e3fb, #2a2a5c);
+  --person-2-foreground: light-dark(#312c86, #c9cbfc);
+  --person-2-border: light-dark(#b1b3f1, #4f4fa0);
+  --person-3: light-dark(#fde3cf, #4a2a14);
+  --person-3-foreground: light-dark(#7c2d12, #fbcba5);
+  --person-3-border: light-dark(#f3b98d, #85502b);
+  --person-4: light-dark(#fbdcea, #4b1b33);
+  --person-4-foreground: light-dark(#831843, #f9bfd9);
+  --person-4-border: light-dark(#f0a6c8, #8a3a61);
+  --person-5: light-dark(#d3eafb, #12364f);
+  --person-5-foreground: light-dark(#0c4a6e, #b1dcf8);
+  --person-5-border: light-dark(#93cbee, #2b6488);
+  --person-6: light-dark(#e3f2c4, #303d11);
+  --person-6-foreground: light-dark(#3f5210, #d5eb9f);
+  --person-6-border: light-dark(#b9d67c, #5b7124);
+  --person-7: light-dark(#efdcfb, #3c1f56);
+  --person-7-foreground: light-dark(#581c87, #e3c4f9);
+  --person-7-border: light-dark(#d3a9ef, #6f4396);
+  --person-8: light-dark(#ead9cb, #3f2c1c);
+  --person-8-foreground: light-dark(#5b3413, #e6cdb5);
+  --person-8-border: light-dark(#cba988, #735338);
+  --person-9: light-dark(#d5f0d3, #17401f);
+  --person-9-foreground: light-dark(#14532d, #b5e8b1);
+  --person-9-border: light-dark(#97d292, #33703c);
+  --person-10: light-dark(#d9e0ea, #2a3442);
+  --person-10-foreground: light-dark(#334155, #cbd5e1);
+  --person-10-border: light-dark(#a9b6c8, #4d5d73);
+  --person-11: light-dark(#f6d9f7, #471b4b);
+  --person-11-foreground: light-dark(#701a75, #f2bff4);
+  --person-11-border: light-dark(#dfa3e2, #81408a);
+  --person-12: light-dark(#cdf1f5, #113e45);
+  --person-12-foreground: light-dark(#155e63, #aee9f0);
+  --person-12-border: light-dark(#86d3dc, #2b6f78);
 }
 
 :root.light {
@@ -83,6 +131,15 @@
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
+  --color-holiday: var(--holiday);
+  --color-holiday-soft: var(--holiday-soft);
+  --color-holiday-foreground: var(--holiday-foreground);
+  --color-gap: var(--gap);
+  --color-gap-foreground: var(--gap-foreground);
+  --color-gap-border: var(--gap-border);
+  --color-leave: var(--leave);
+  --color-leave-foreground: var(--leave-foreground);
+  --color-leave-border: var(--leave-border);
   --font-sans: var(--font-app), ui-sans-serif, system-ui, sans-serif;
 }
 

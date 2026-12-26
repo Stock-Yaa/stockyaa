@@ -12,7 +12,14 @@ import { useFormAction } from "@/components/ui/use-form-action";
 import { useT } from "@/i18n/client";
 import type { ActionState } from "@/lib/action";
 import { WEEKDAY_LABEL } from "@/lib/staff-labels";
-import { saveOpeningHours, saveSpecialDate, saveStaffingRule, saveTemplate, setRequirePharmacist } from "./actions";
+import {
+  saveOpeningHours,
+  saveScheduleSettings,
+  saveSpecialDate,
+  saveStaffingRule,
+  saveTemplate,
+  setRequirePharmacist,
+} from "./actions";
 
 // Monday first, as the roster shows the week.
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
@@ -28,14 +35,15 @@ export function OpeningHoursForm({ hours }: { hours: WeekHours }) {
   return (
     <form onSubmit={onSubmit} className="grid gap-2">
       {WEEK_ORDER.map((d) => (
-        <div key={d} className="grid grid-cols-[7rem_1fr_1fr_auto] items-center gap-3" data-hours-day={d}>
-          <span className="text-sm font-medium">{t(WEEKDAY_LABEL[d])}</span>
+        <div key={d} className="grid grid-cols-2 items-center gap-x-3 gap-y-1.5 py-1 sm:grid-cols-[7rem_1fr_1fr_auto] sm:py-0" data-hours-day={d}>
+          <span className="order-1 text-sm font-medium">{t(WEEKDAY_LABEL[d])}</span>
           <Input
             name={`opens_${d}`}
             type="time"
             aria-label={`${t("roster.opens")} ${t(WEEKDAY_LABEL[d])}`}
             defaultValue={hours[d]?.opensAt ?? "09:00"}
             disabled={closed[d]}
+            className="order-3 sm:order-2"
           />
           <Input
             name={`closes_${d}`}
@@ -43,8 +51,9 @@ export function OpeningHoursForm({ hours }: { hours: WeekHours }) {
             aria-label={`${t("roster.closes")} ${t(WEEKDAY_LABEL[d])}`}
             defaultValue={hours[d]?.closesAt ?? "21:00"}
             disabled={closed[d]}
+            className="order-4 sm:order-3"
           />
-          <label className="flex items-center gap-2 text-sm">
+          <label className="order-2 flex items-center gap-2 text-sm sm:order-4">
             <input
               type="checkbox"
               name={`closed_${d}`}
@@ -54,10 +63,53 @@ export function OpeningHoursForm({ hours }: { hours: WeekHours }) {
             />
             {t("roster.closedDay")}
           </label>
-          {errors[`opens_${d}`] && <p className="col-span-4 text-sm text-destructive">{errors[`opens_${d}`]}</p>}
+          {errors[`opens_${d}`] && <p className="order-last col-span-full text-sm text-destructive">{errors[`opens_${d}`]}</p>}
         </div>
       ))}
       <div className="mt-2">
+        <Button type="submit" disabled={pending}>
+          {t("common.save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function ScheduleSettingsForm({
+  daysOff,
+  maxRun,
+  breakMinutes,
+  normalHours,
+}: {
+  daysOff: number;
+  maxRun: number;
+  breakMinutes: number;
+  normalHours: number;
+}) {
+  const t = useT();
+  const { onSubmit, onChange, pending, errors } = useFormAction(saveScheduleSettings);
+  return (
+    <form onSubmit={onSubmit} onChange={onChange} className="grid items-start gap-4 sm:grid-cols-3">
+      <Field
+        label={t("schedule.settingsDaysOff")}
+        hint={t("schedule.settingsDaysOffHint")}
+        htmlFor="schedule-days-off"
+        error={errors.scheduleDaysOff}
+      >
+        <Input id="schedule-days-off" name="scheduleDaysOff" type="number" min={4} max={15} defaultValue={daysOff} required />
+      </Field>
+      <Field label={t("schedule.settingsMaxRun")} htmlFor="schedule-max-run" error={errors.scheduleMaxRun}>
+        <Input id="schedule-max-run" name="scheduleMaxRun" type="number" min={1} max={6} defaultValue={maxRun} required />
+      </Field>
+      <Field
+        label={t("schedule.settingsBreak")}
+        hint={t("schedule.settingsBreakHint", { hours: normalHours })}
+        htmlFor="schedule-break"
+        error={errors.scheduleBreakMinutes}
+      >
+        <Input id="schedule-break" name="scheduleBreakMinutes" type="number" min={0} max={240} step={5} defaultValue={breakMinutes} required />
+      </Field>
+      <div>
         <Button type="submit" disabled={pending}>
           {t("common.save")}
         </Button>

@@ -12,6 +12,7 @@ import {
   formatClock,
   hourlyRateOf,
   longestRun,
+  minimumOt,
   monthDayList,
   openingOn,
   parseClock,
@@ -162,6 +163,24 @@ describe("overtime and holiday work", () => {
     assert.equal(extraCost({ ...pay, holidayOt: 0 }, "monthly", 62.5, RULES), 500);
     assert.equal(extraCost({ normal: 0, ot: 0, holiday: 0, holidayOt: 60 }, "monthly", 62.5, RULES), 187.5);
     assert.equal(extraCost({ normal: 0, ot: 0, holiday: 60, holidayOt: 0 }, "hourly", 50, RULES), 100);
+  });
+  it("a fixed overtime rate replaces the multiple; a day off keeps 3× until it has its own rate", () => {
+    const fixed = { mode: "fixed" as const, rate: 160, holidayRate: null, from: "2026-12-01" };
+    const ot = { normal: 0, ot: 600, holiday: 0, holidayOt: 0 };
+    const dayOff = { normal: 0, ot: 0, holiday: 0, holidayOt: 60 };
+    assert.equal(extraCost(ot, "monthly", 100, RULES, fixed), 1600);
+    assert.equal(extraCost(ot, "monthly", 100, RULES), 1500);
+    assert.equal(extraCost(dayOff, "monthly", 100, RULES, fixed), 300);
+    assert.equal(extraCost(dayOff, "monthly", 100, RULES, { ...fixed, holidayRate: 320 }), 320);
+  });
+  it("legal minimum on 24,000 a month: 150 an hour, 300 on a day off, from the pay in force", () => {
+    const pay = [
+      { payType: "monthly" as const, amount: 24000, from: "2026-01-01" },
+      { payType: "hourly" as const, amount: 120, from: "2027-01-01" },
+    ];
+    assert.deepEqual(minimumOt(pay, "2026-12-31", RULES), { workday: 150, holiday: 300 });
+    assert.deepEqual(minimumOt(pay, "2027-01-01", RULES), { workday: 180, holiday: 360 });
+    assert.equal(minimumOt(pay, "2025-12-31", RULES), null);
   });
   it("planned OT on a day off is holiday overtime (3×)", () => {
     const pay = classifyShift({ kind: "planned_ot", startsAt: "09:00", endsAt: "12:00", breakMinutes: 0 }, 480, true);

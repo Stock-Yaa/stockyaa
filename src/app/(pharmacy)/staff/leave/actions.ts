@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gte, lte } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
@@ -12,7 +12,7 @@ import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { isCalendarDay } from "@/lib/dates";
 import { lockedMonthMessage } from "@/lib/payroll-lock";
-import { getLeavePolicies, leaveDayCount, leaveUsed, paidPortion, serviceMonthsOn } from "@/lib/leave";
+import { addLeave, leaveDayCount, serviceMonthsOn } from "@/lib/leave";
 import { formToObject, optionalText, requiredId } from "@/lib/validation";
 import { leavePeople, leaveProfileOf } from "./people";
 
@@ -64,40 +64,22 @@ export async function recordLeave(formData: FormData): Promise<ActionState> {
   const locked = await lockedMonthMessage(db, pharmacy, startDate, endDate);
   if (locked) return { ok: false, fieldErrors: { startDate: locked } };
 
-  const paidDays = await db.transaction(async (tx) => {
-    const [overlap] = await tx
-      .select({ id: leaveRecords.id })
-      .from(leaveRecords)
-      .where(
-        and(
-          eq(leaveRecords.pharmacyId, pharmacy.id),
-          eq(leaveRecords.profileId, profile.profileId),
-          lte(leaveRecords.startDate, endDate),
-          gte(leaveRecords.endDate, startDate),
-        ),
-      )
-      .limit(1);
-    if (overlap) return null;
-    const policies = await getLeavePolicies(tx, pharmacy.id);
-    const used = await leaveUsed(tx, pharmacy.id, startDate.slice(0, 4), [profile.profileId]);
-    const paidUsed = used.get(profile.profileId)?.get(kind)?.paidDays ?? 0;
-    const paid = paidPortion(policies[kind], days, paidUsed, serviceStart);
-    await tx.insert(leaveRecords).values({
+  const added = await db.transaction((tx) =>
+    addLeave(tx, {
       pharmacyId: pharmacy.id,
       profileId: profile.profileId,
       kind,
       startDate,
       endDate,
       days,
-      paidDays: paid,
       note,
       createdBy: user.id,
-    });
-    return paid;
-  });
-  if (paidDays === null) return { ok: false, fieldErrors: { startDate: t("leave.overlaps", { name: profile.name }) } };
+      serviceMonths: serviceStart,
+    }),
+  );
+  if (!added) return { ok: false, fieldErrors: { startDate: t("leave.overlaps", { name: profile.name }) } };
   refresh();
-  return { ok: true, message: t("leave.saved", { paid: paidDays, days }) };
+  return { ok: true, message: t("leave.saved", { paid: added.paidDays, days }) };
 }
 
 /** A manager or admin deletes a leave record of someone they manage. */

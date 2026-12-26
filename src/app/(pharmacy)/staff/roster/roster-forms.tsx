@@ -11,15 +11,17 @@ import { useFormAction } from "@/components/ui/use-form-action";
 import { ROSTER_KINDS, type RosterKind } from "@/db/schema";
 import { useT } from "@/i18n/client";
 import { KIND_LABEL } from "@/lib/staff-labels";
-import { capMinutes, classifyShift, extraCost, weekdayOf, type RateRules } from "@/lib/roster";
+import { capMinutes, classifyShift, extraCost, rowOn, weekdayOf, type OtRow, type RateRules } from "@/lib/roster";
 import { round2 } from "@/lib/utils";
 import { copyLastWeek, deleteShift, saveShift } from "./actions";
 
 export type ShiftPerson = {
   key: string;
   name: string;
-  payType: "monthly" | "hourly" | null;
-  hourlyRate: number | null;
+  /** Hourly rate from each date. */
+  pay: { payType: "monthly" | "hourly"; hourlyRate: number; from: string }[];
+  /** How overtime is paid from each date. */
+  ot: OtRow[];
   weeklyDayOff: number | null;
 };
 
@@ -36,7 +38,7 @@ export type ShiftValues = {
   note: string | null;
 };
 
-type Shared = {
+export type Shared = {
   people: ShiftPerson[];
   templates: ShiftTemplateOption[];
   /** Public holidays in view. */
@@ -45,68 +47,37 @@ type Shared = {
   normalDayMinutes: number;
 };
 
-/** The "+" in a roster cell, or a shift chip that opens it for editing. */
-export function ShiftButton({
-  shared,
-  preset,
-  entry,
-  children,
-  className,
-}: {
-  shared: Shared;
-  preset?: { person: string; day: string };
-  entry?: ShiftValues;
-  children?: React.ReactNode;
-  className?: string;
-}) {
+/** The values a new shift starts with. */
+export function newShift(shared: Shared, preset: Partial<ShiftValues>): ShiftValues {
+  const template = shared.templates[0];
+  return {
+    person: "",
+    day: "",
+    startsAt: template?.startsAt ?? "09:00",
+    endsAt: template?.endsAt ?? "18:00",
+    breakMinutes: template?.breakMinutes ?? 60,
+    kind: "normal",
+    note: null,
+    ...preset,
+  };
+}
+
+/** "Add shift" at the top of the page. */
+export function AddShiftButton({ shared, day }: { shared: Shared; day: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      {entry ? (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className={className}
-          data-shift={`${entry.person}|${entry.day}|${entry.startsAt}`}
-        >
-          {children}
-        </button>
-      ) : (
-        <Button
-          variant="ghost"
-          size="icon"
-          className={className ?? "size-7 text-muted-foreground"}
-          aria-label={t("roster.addShift")}
-          title={t("roster.addShift")}
-          data-add-shift={preset ? `${preset.person}|${preset.day}` : "header"}
-          onClick={() => setOpen(true)}
-        >
-          {children ?? <Plus />}
-        </Button>
-      )}
-      {open && (
-        <ShiftDialog
-          shared={shared}
-          initial={
-            entry ?? {
-              person: preset?.person ?? "",
-              day: preset?.day ?? "",
-              startsAt: shared.templates[0]?.startsAt ?? "09:00",
-              endsAt: shared.templates[0]?.endsAt ?? "18:00",
-              breakMinutes: shared.templates[0]?.breakMinutes ?? 60,
-              kind: "normal",
-              note: null,
-            }
-          }
-          onClose={() => setOpen(false)}
-        />
-      )}
+      <Button onClick={() => setOpen(true)} data-add-shift="header">
+        <Plus />
+        {t("roster.addShift")}
+      </Button>
+      {open && <ShiftDialog shared={shared} initial={newShift(shared, { day })} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ShiftDialog({ shared, initial, onClose }: { shared: Shared; initial: ShiftValues; onClose: () => void }) {
+export function ShiftDialog({ shared, initial, onClose }: { shared: Shared; initial: ShiftValues; onClose: () => void }) {
   const t = useT();
   const f = useFormat();
   const { branch } = usePharmacy();
@@ -123,11 +94,14 @@ function ShiftDialog({ shared, initial, onClose }: { shared: Shared; initial: Sh
   const kind: RosterKind = kindTouched ? values.kind : holidayDay ? "holiday" : values.kind === "holiday" ? "normal" : values.kind;
   const pay = classifyShift({ ...values, kind }, shared.normalDayMinutes, holidayDay);
   const extra = capMinutes(pay);
+  const rate = person ? rowOn(person.pay, values.day) : null;
   const preview =
     extra === 0
       ? t("roster.costPreviewNone")
-      : person?.hourlyRate && person.payType
-        ? t("roster.costPreview", { amount: f.money(round2(extraCost(pay, person.payType, person.hourlyRate, shared.rates))) })
+      : person && rate
+        ? t("roster.costPreview", {
+            amount: f.money(round2(extraCost(pay, rate.payType, rate.hourlyRate, shared.rates, rowOn(person.ot, values.day)))),
+          })
         : t("roster.costPreviewNoPay");
   const set = (patch: Partial<ShiftValues>) => setValues((v) => ({ ...v, ...patch }));
 

@@ -83,6 +83,10 @@ export const NOTIFICATION_TYPES = [
   "unapproved_overtime",
   "stock_request",
   "stock_request_answered",
+  // Staff ask (wishes for a month, a change to a shift): for managers.
+  "schedule_request",
+  // The answer, the approved schedule or a reminder: for one person (user_id).
+  "schedule_answer",
 ] as const;
 // Legal class of a product under the Thai Drug Act (Module 5). Every class
 // except non_drug is a "drug". Chosen by a person; TMT does not carry it.
@@ -114,6 +118,8 @@ export const COMMISSION_METHODS = ["own_sales", "shop_split"] as const;
 // Module 4, phase B. Positions a person can hold (one person can hold several).
 export const STAFF_POSITIONS = ["pharmacist", "assistant", "cashier", "part_time"] as const;
 export const PAY_TYPES = ["monthly", "hourly"] as const;
+// How overtime is paid: the payroll settings' multiple of the hourly rate, or fixed baht per hour.
+export const OT_MODES = ["multiplier", "fixed"] as const;
 export const WHT_TYPES = ["none", "fixed", "percent"] as const;
 // Daily rate of a partial month: salary ÷ days in that month, or ÷ 30 (capped at the salary).
 export const DAILY_RATE_METHODS = ["calendar", "thirty"] as const;
@@ -127,6 +133,13 @@ export const CLOCK_SOURCES = ["self", "pin", "drawer", "manager", "auto"] as con
 export const ROSTER_KINDS = ["normal", "planned_ot", "holiday"] as const;
 // Leave the employer must give by law (Thai Labour Protection Act), plus unpaid.
 export const LEAVE_KINDS = ["sick", "personal", "annual", "maternity", "paternity", "unpaid"] as const;
+// What staff ask for and a manager answers (leave, a changed shift).
+export const REQUEST_STATUSES = ["waiting", "approved", "rejected"] as const;
+// Leave staff can ask for themselves; the other kinds are recorded by a manager.
+export const REQUEST_LEAVE_KINDS = ["annual", "personal", "unpaid"] as const;
+export const SHIFT_PREFS = ["morning", "evening", "any"] as const;
+// A month's schedule: a draft only managers see, then approved into the roster.
+export const SCHEDULE_STATUSES = ["draft", "approved"] as const;
 // Module 4, phase D. A month's payroll: worked out live while it is a draft,
 // reviewed by a manager, then approved and locked by an admin (frozen).
 export const PAYROLL_STATUSES = ["draft", "reviewed", "locked"] as const;
@@ -299,6 +312,11 @@ export const branches = pgTable(
     // Module 4 roster: a licensed pharmacist must be rostered in every opening
     // hour. The owner may switch this off (after a warning).
     requirePharmacist: boolean("require_pharmacist").notNull().default(true),
+    // Draft schedules: days off a month for each person (leave is extra), the
+    // most days worked in a row, and the unpaid break in a shift.
+    scheduleDaysOff: integer("schedule_days_off").notNull().default(6),
+    scheduleMaxRun: integer("schedule_max_run").notNull().default(6),
+    scheduleBreakMinutes: integer("schedule_break_minutes").notNull().default(0),
     // Each branch holds its own drug-selling licence, printed on the ข.ย.
     // registers (the pharmacy's licence number when empty).
     licenseNumber: text("license_number"),
@@ -468,6 +486,33 @@ export const salaryHistory = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("salary_history_profile_day_idx").on(t.profileId, t.effectiveFrom)],
+);
+
+/**
+ * How a person's overtime is paid at each date, from effective_from until the
+ * next row. No row = the multiples in the payroll settings. Works like
+ * salary_history, so a change never reaches earlier months.
+ */
+export const otRateHistory = pgTable(
+  "ot_rate_history",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    mode: text("mode", { enum: OT_MODES }).notNull(),
+    // Per hour of overtime; set when the mode is fixed.
+    rate: money("rate"),
+    // Per hour of overtime on a day off or holiday; null = the settings' multiple.
+    holidayRate: money("holiday_rate"),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    setBy: uuid("set_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("ot_rate_history_profile_day_idx").on(t.profileId, t.effectiveFrom)],
 );
 
 /**
@@ -887,6 +932,135 @@ export const leaveRecords = pgTable(
   (t) => [index("leave_records_profile_idx").on(t.profileId, t.startDate)],
 );
 
+/**
+ * What a person would like for a month ("YYYY-MM"): one row per person, for
+ * every branch they work in. Leave they ask for is in leave_requests.
+ */
+export const scheduleWishes = pgTable(
+  "schedule_wishes",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    pref: text("pref", { enum: SHIFT_PREFS }).notNull().default("any"),
+    // Weekdays they agree to overtime on (0 = Sunday); empty = no overtime.
+    otDays: jsonb("ot_days").$type<number[]>().notNull(),
+    // Days off they would like, "YYYY-MM-DD".
+    daysOff: jsonb("days_off").$type<string[]>().notNull(),
+    note: text("note"),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("schedule_wishes_profile_month_idx").on(t.profileId, t.month)],
+);
+
+/**
+ * Leave a person asked for. It counts nowhere until a manager approves it,
+ * which writes the leave record; deleting that record deletes the request.
+ */
+export const leaveRequests = pgTable(
+  "leave_requests",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: REQUEST_LEAVE_KINDS }).notNull(),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    status: text("status", { enum: REQUEST_STATUSES }).notNull().default("waiting"),
+    leaveRecordId: uuid("leave_record_id").references(() => leaveRecords.id, { onDelete: "cascade" }),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("leave_requests_profile_idx").on(t.profileId, t.startDate)],
+);
+
+/** A branch's schedule for a month. Approving it writes the roster, which is the truth from then on. */
+export const schedules = pgTable(
+  "schedules",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    status: text("status", { enum: SCHEDULE_STATUSES }).notNull().default("draft"),
+    // Who is in it, where a manager chose otherwise than the default: person key -> in or out.
+    people: jsonb("people").$type<Record<string, boolean>>().notNull(),
+    // The draft: its first day (later than the 1st when made during the month) and staff profile ids.
+    fromDay: date("from_day", { mode: "string" }),
+    builtFor: jsonb("built_for").$type<string[]>().notNull(),
+    builtAt: timestamp("built_at", { withTimezone: true }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("schedules_branch_month_idx").on(t.branchId, t.month)],
+);
+
+/** The shifts of a draft schedule, at most one per person and day. Gone once it is approved. */
+export const scheduleShifts = pgTable(
+  "schedule_shifts",
+  {
+    scheduleId: uuid("schedule_id")
+      .notNull()
+      .references(() => schedules.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    startsAt: text("starts_at").notNull(),
+    endsAt: text("ends_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.scheduleId, t.profileId, t.day] })],
+);
+
+/**
+ * A person asks for another shift on a day, to add one, or to have the day
+ * off (no times). The roster changes only when a manager approves.
+ */
+export const shiftRequests = pgTable(
+  "shift_requests",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => staffProfiles.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    startsAt: text("starts_at"),
+    endsAt: text("ends_at"),
+    reason: text("reason"),
+    status: text("status", { enum: REQUEST_STATUSES }).notNull().default("waiting"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("shift_requests_branch_day_idx").on(t.branchId, t.day),
+    index("shift_requests_profile_day_idx").on(t.profileId, t.day),
+    // One open question per person and day.
+    uniqueIndex("shift_requests_waiting_idx").on(t.branchId, t.profileId, t.day).where(sql`${t.status} = 'waiting'`),
+  ],
+);
+
 /** A pharmacy's payroll rules (Module 4). No row = the defaults. */
 export const payrollSettings = pgTable("payroll_settings", {
   pharmacyId: uuid("pharmacy_id")
@@ -960,7 +1134,7 @@ export const payrollRuns = pgTable(
  * One line of a payslip. Signed: deductions are negative. `quantity` is days,
  * hours, the commission base or the wage counted for social security;
  * `rate` the daily or hourly rate or a percent; `multiplier` the overtime or
- * holiday factor.
+ * holiday factor (null on overtime paid at a fixed rate per hour).
  */
 export const payrollLines = pgTable(
   "payroll_lines",
@@ -1745,6 +1919,8 @@ export const notifications = pgTable(
       .references(() => pharmacies.id, { onDelete: "cascade" }),
     // Stock alerts belong to a branch; subscription alerts (null) to the whole pharmacy.
     branchId: uuid("branch_id").references(() => branches.id, { onDelete: "cascade" }),
+    // Only this person sees it (an answer to what they asked); null = by role and branch.
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     type: text("type", { enum: NOTIFICATION_TYPES }).notNull(),
     key: text("key").notNull(),
     data: jsonb("data").$type<Record<string, string | number | null>>().notNull(),
@@ -2345,6 +2521,13 @@ export type RegulatoryFlag = (typeof REGULATORY_FLAGS)[number];
 export type FormGroup = (typeof FORM_GROUPS)[number];
 export type SaleLimitRule = typeof saleLimitRules.$inferSelect;
 export type RosterKind = (typeof ROSTER_KINDS)[number];
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+export type RequestLeaveKind = (typeof REQUEST_LEAVE_KINDS)[number];
+export type ShiftPref = (typeof SHIFT_PREFS)[number];
+export type Schedule = typeof schedules.$inferSelect;
+export type ScheduleWish = typeof scheduleWishes.$inferSelect;
+export type LeaveRequest = typeof leaveRequests.$inferSelect;
+export type ShiftRequest = typeof shiftRequests.$inferSelect;
 export type LeaveKind = (typeof LEAVE_KINDS)[number];
 export type PayrollStatus = (typeof PAYROLL_STATUSES)[number];
 export type PayrollLineKind = (typeof PAYROLL_LINE_KINDS)[number];
@@ -2363,6 +2546,7 @@ export type PayrollSlip = typeof payrollSlips.$inferSelect;
 export type SalaryAdvance = typeof salaryAdvances.$inferSelect;
 export type StaffPosition = (typeof STAFF_POSITIONS)[number];
 export type PayType = (typeof PAY_TYPES)[number];
+export type OtMode = (typeof OT_MODES)[number];
 export type WhtType = (typeof WHT_TYPES)[number];
 export type ClockSource = (typeof CLOCK_SOURCES)[number];
 export type TimeEntry = typeof timeEntries.$inferSelect;

@@ -4,13 +4,15 @@ import { Badge } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { salaryHistory, staffEmployments, staffProfiles, users, type StaffProfile } from "@/db/schema";
+import { otRateHistory, salaryHistory, staffEmployments, staffProfiles, users, type StaffProfile } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { requirePharmacy } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
 import { getFormat } from "@/lib/format-server";
 import { pageTitle } from "@/lib/metadata";
+import { getPayrollRules } from "@/lib/payroll-rules";
 import { ROLE_LABEL } from "@/lib/roles";
+import { minimumOt, rowOn } from "@/lib/roster";
 import { POSITION_LABEL, WEEKDAY_LABEL } from "@/lib/staff-labels";
 import { StaffFormButton, type StaffFormValues } from "./staff-form";
 
@@ -56,6 +58,13 @@ export default async function StaffPage() {
     .where(eq(salaryHistory.pharmacyId, pharmacy.id))
     .orderBy(desc(salaryHistory.effectiveFrom));
 
+  const otRates = await db
+    .select()
+    .from(otRateHistory)
+    .where(eq(otRateHistory.pharmacyId, pharmacy.id))
+    .orderBy(desc(otRateHistory.effectiveFrom));
+  const rules = await getPayrollRules(db, pharmacy.id);
+
   const branchName = new Map(branches.map((b) => [b.id, b.name]));
   const profileOfUser = new Map(profiles.filter((p) => p.userId).map((p) => [p.userId!, p]));
   const rows: Row[] = [
@@ -84,6 +93,12 @@ export default async function StaffPage() {
     const p = row.profile;
     const mine = p ? periods.filter((e) => e.profileId === p.id) : [];
     const myRates = p ? rates.filter((r) => r.profileId === p.id) : [];
+    const myOt = p
+      ? otRates
+          .filter((r) => r.profileId === p.id)
+          .map(({ mode, rate, holidayRate, effectiveFrom }) => ({ mode, rate, holidayRate, from: effectiveFrom }))
+      : [];
+    const ot = rowOn(myOt, today);
     const current = myRates.find((r) => r.effectiveFrom <= today) ?? myRates.at(-1);
     return {
       person: row.key,
@@ -99,6 +114,10 @@ export default async function StaffPage() {
       payType: current?.payType ?? "monthly",
       payAmount: current?.amount ?? null,
       rates: myRates.map((r) => ({ payType: r.payType, amount: r.amount, effectiveFrom: r.effectiveFrom })),
+      otMode: ot?.mode ?? "multiplier",
+      otRate: ot?.rate ?? null,
+      otHolidayRate: ot?.holidayRate ?? null,
+      otRates: myOt,
       inSso: p?.inSso ?? true,
       nationalId: p?.nationalId ?? "",
       whtType: p?.whtType ?? "none",
@@ -127,6 +146,34 @@ export default async function StaffPage() {
     );
   };
 
+  /** The fixed overtime rate under the pay, with a warning when it is below the legal minimum. */
+  const otNote = (values: StaffFormValues) => {
+    if (values.otMode !== "fixed" || values.otRate === null) return null;
+    const least = minimumOt(values.rates.map((r) => ({ ...r, from: r.effectiveFrom })), today, rules);
+    const low = least
+      ? values.otRate < least.workday
+        ? least.workday
+        : values.otHolidayRate !== null && values.otHolidayRate < least.holiday
+          ? least.holiday
+          : null
+      : null;
+    return (
+      <>
+        <p className="text-xs text-muted-foreground">
+          {t(values.otHolidayRate === null ? "staff.otPerHour" : "staff.otPerHourHoliday", {
+            rate: f.money(values.otRate),
+            holiday: f.money(values.otHolidayRate),
+          })}
+        </p>
+        {low !== null && (
+          <p className="text-xs text-warning" data-ot-low>
+            {t("staff.otBelowMinimum", { amount: f.number(low) })}
+          </p>
+        )}
+      </>
+    );
+  };
+
   const newValues: StaffFormValues = {
     ...valuesOf({ key: "new", name: "", role: null, isActive: true, branchName: null, profile: null }),
   };
@@ -134,7 +181,7 @@ export default async function StaffPage() {
   return (
     <>
       <PageHeader title={t("staff.title")} description={t("staff.description")}>
-        <StaffFormButton values={newValues} branches={branchOptions} today={today} />
+        <StaffFormButton values={newValues} branches={branchOptions} today={today} rules={rules} />
       </PageHeader>
       <Table>
         <THead>
@@ -178,10 +225,11 @@ export default async function StaffPage() {
                     : t(values.payType === "monthly" ? "staff.perMonth" : "staff.perHour", {
                         amount: f.money(values.payAmount),
                       })}
+                  {otNote(values)}
                 </TD>
                 <TD>{status(row)}</TD>
                 <TD className="text-right">
-                  <StaffFormButton values={values} branches={branchOptions} today={today} />
+                  <StaffFormButton values={values} branches={branchOptions} today={today} rules={rules} />
                 </TD>
               </TR>
             );

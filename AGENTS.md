@@ -14,6 +14,8 @@ Multi-tenant pharmacy management SaaS. A **super admin** (`/superadmin`) creates
 
 A pharmacy has one or more **branches** (`/branches`; the plan's `maxBranches` caps the active ones). Products, prices, categories, suppliers, customers and settings are shared by the whole pharmacy; **stock, sales, purchases and the cash drawer belong to one branch**. Admins work in every branch; managers and staff in their main one (`users.branchId`, which payroll uses) plus any in `user_branches`. Whoever has several switches from the header (`stockyaa_branch` cookie) and works in one at a time. Stock moves between branches through `/transfers` (sent, in transit, then received or cancelled). A branch asks another for stock through `/transfers/requests`; anyone in the asked branch can answer, and sending makes a transfer.
 
+The month's roster can be made from staff wishes: staff send them (and ask for leave or a changed shift) on `/staff/wishes`; managers answer, build a draft with the fixed rules of `src/lib/schedule.ts`, and approve it into the roster on `/staff/schedule`. Staff actions only write requests; after approval `roster_entries` is the truth, and every shift change passes `src/lib/roster-write.ts`. A notification with a `userId` is seen by that person only.
+
 ## Standing requirements
 
 - **Bilingual: English and Thai.** No hard-coded UI text, ever. Every string lives in `src/i18n/messages/en/<namespace>.ts` with the same key in `src/i18n/messages/th/<namespace>.ts` (the Thai file is typed `typeof en`, so a missing key fails type-check). Keys are `"namespace.key"`; placeholders are `{name}`.

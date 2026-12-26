@@ -1,7 +1,7 @@
 import type { LeaveKind, PayType, PayrollLineKind, WhtType } from "@/db/schema";
 import { addDays, daysBetween } from "./dates";
 import type { PayrollRules } from "./payroll-rules";
-import { hourlyRateOf } from "./roster";
+import { hourlyRateOf, otPrice, rowOn, type OtRow } from "./roster";
 import { round2 } from "./utils";
 
 /*
@@ -27,7 +27,7 @@ export type PayLine = {
   quantity: number | null;
   /** Daily or hourly rate, or a percent. */
   rate: number | null;
-  /** Overtime or holiday factor. */
+  /** Overtime or holiday factor; null on overtime paid at a fixed rate per hour. */
   multiplier: number | null;
   /** Signed: deductions are negative. */
   amount: number;
@@ -73,11 +73,7 @@ export const DEDUCTION_KINDS: readonly PayrollLineKind[] = ["sso", "advance", "w
 export const dayCount = (from: string, to: string) => daysBetween(from, to) + 1;
 
 /** The pay in force on `day`: the latest row from on or before it. */
-export function payOnDay(pay: readonly PayRow[], day: string): PayRow | null {
-  let found: PayRow | null = null;
-  for (const row of pay) if (row.from <= day && (!found || row.from > found.from)) found = row;
-  return found;
-}
+export const payOnDay = (pay: readonly PayRow[], day: string): PayRow | null => rowOn(pay, day);
 
 export const employedOn = (periods: readonly Period[], day: string) =>
   periods.some((p) => p.start <= day && (p.end === null || p.end >= day));
@@ -197,7 +193,8 @@ export type WorkDay = {
  * Pay for hours worked. Monthly staff: normal hours are in the salary;
  * overtime and holiday work are paid on top. Hourly staff: every hour, at
  * the holiday factor on a day off or holiday. Work beyond a normal day is
- * overtime. One line per kind and rate.
+ * overtime, at the person's own fixed rate when `ot` has one that day. One
+ * line per kind and rate.
  */
 export function workLines(
   days: readonly WorkDay[],
@@ -206,10 +203,11 @@ export function workLines(
     PayrollRules,
     "hourlyRateDays" | "normalHoursDay" | "otRate" | "holidayRateMonthly" | "holidayRateHourly" | "holidayOtRate"
   >,
+  ot: readonly OtRow[] = [],
 ): PayLine[] {
   const normalDay = Math.round(rules.normalHoursDay * 60);
-  const buckets = new Map<string, { kind: PayrollLineKind; rate: number; multiplier: number; minutes: number; from: string; to: string }>();
-  const add = (kind: PayrollLineKind, rate: number, multiplier: number, minutes: number, day: string) => {
+  const buckets = new Map<string, { kind: PayrollLineKind; rate: number; multiplier: number | null; minutes: number; from: string; to: string }>();
+  const add = (kind: PayrollLineKind, rate: number, multiplier: number | null, minutes: number, day: string) => {
     if (minutes <= 0) return;
     const key = `${kind}|${rate}|${multiplier}`;
     const bucket = buckets.get(key) ?? { kind, rate, multiplier, minutes: 0, from: day, to: day };
@@ -224,12 +222,13 @@ export function workLines(
     const rate = hourlyRateOf(row.payType, row.amount, rules);
     const normal = Math.min(work.regular, normalDay);
     const beyond = work.regular - normal + work.overtime;
+    const price = otPrice(work.holiday, rate, rules, rowOn(ot, work.day));
     if (work.holiday) {
       add("holiday", rate, row.payType === "monthly" ? rules.holidayRateMonthly : rules.holidayRateHourly, normal, work.day);
-      add("holiday_ot", rate, rules.holidayOtRate, beyond, work.day);
+      add("holiday_ot", price.rate, price.multiplier, beyond, work.day);
     } else {
       if (row.payType === "hourly") add("hourly", rate, 1, normal, work.day);
-      add("ot", rate, rules.otRate, beyond, work.day);
+      add("ot", price.rate, price.multiplier, beyond, work.day);
     }
   }
   const order: PayrollLineKind[] = ["hourly", "ot", "holiday", "holiday_ot"];
@@ -237,7 +236,7 @@ export function workLines(
     .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.from.localeCompare(b.from))
     .map((b) => {
       const hours = b.minutes / 60;
-      return line(b.kind, b.from, b.to, round2(hours), b.rate, b.multiplier, round2(hours * b.rate * b.multiplier));
+      return line(b.kind, b.from, b.to, round2(hours), b.rate, b.multiplier, round2(hours * b.rate * (b.multiplier ?? 1)));
     });
 }
 

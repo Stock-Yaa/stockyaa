@@ -1,8 +1,9 @@
-import { and, asc, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne, notInArray } from "drizzle-orm";
 import type { DbOrTx } from "@/db";
 import {
   openingHourDates,
   openingHours,
+  otRateHistory,
   publicHolidays,
   rosterEntries,
   salaryHistory,
@@ -14,6 +15,7 @@ import {
   type PayType,
   type RosterEntry,
   type StaffPosition,
+  type User,
 } from "@/db/schema";
 import { worksInBranch } from "./branches";
 import { isPharmacist } from "./pharmacist-duty";
@@ -22,9 +24,11 @@ import {
   capMinutes,
   classifyShift,
   plusDays,
+  rowOn,
   weekdayOf,
   weekStartOf,
   type HoursRow,
+  type OtRow,
   type RosterPerson,
   type SlotRule,
 } from "./roster";
@@ -36,10 +40,18 @@ export type RosterStaff = RosterPerson & {
   key: PersonKey;
   /** Null for a user who has no staff profile yet (made when first rostered). */
   profileIdOrNull: string | null;
+  /** Their login, if they have one. */
+  user: { id: string; role: User["role"] } | null;
+  /** The branch they mainly work in; null = none set. */
+  mainBranchId: string | null;
   weeklyDayOff: number | null;
   periods: { start: string; end: string | null }[];
   /** Pay in force on each date: the latest row on or before it. */
   pay: { payType: PayType; amount: number; from: string }[];
+  /** How overtime is paid from each date; none = the settings' multiples. */
+  ot: OtRow[];
+  /** Place in the pharmacy by when the profile was made: keeps a person's colour the same everywhere. */
+  order: number;
 };
 
 /** Whether the person is employed on `day` (no period recorded = not set up yet, allowed). */
@@ -49,9 +61,7 @@ export function employedOnDay(person: Pick<RosterStaff, "periods">, day: string)
 
 /** The pay in force on `day`, if any. */
 export function payOn(person: Pick<RosterStaff, "pay">, day: string): { payType: PayType; amount: number } | null {
-  let found: { payType: PayType; amount: number; from: string } | null = null;
-  for (const row of person.pay) if (row.from <= day && (!found || row.from > found.from)) found = row;
-  return found;
+  return rowOn(person.pay, day);
 }
 
 /**
@@ -66,7 +76,7 @@ export async function rosterStaff(
   rosteredProfileIds: readonly string[],
 ): Promise<RosterStaff[]> {
   const userRows = await db
-    .select({ id: users.id, name: users.name, license: users.pharmacistLicense })
+    .select({ id: users.id, name: users.name, license: users.pharmacistLicense, role: users.role, branchId: users.branchId })
     .from(users)
     .where(
       and(
@@ -88,6 +98,9 @@ export async function rosterStaff(
       userName: users.name,
       license: users.pharmacistLicense,
       userActive: users.isActive,
+      userRole: users.role,
+      userBranchId: users.branchId,
+      createdAt: staffProfiles.createdAt,
     })
     .from(staffProfiles)
     .leftJoin(users, eq(users.id, staffProfiles.userId))
@@ -95,11 +108,21 @@ export async function rosterStaff(
   const profileOfUser = new Map(profileRows.filter((p) => p.userId).map((p) => [p.userId!, p]));
   const rostered = new Set(rosteredProfileIds);
 
-  const chosen: { key: PersonKey; name: string; license: string | null; profile: (typeof profileRows)[number] | null }[] = [];
+  const chosen: (Pick<RosterStaff, "key" | "name" | "user" | "mainBranchId"> & {
+    license: string | null;
+    profile: (typeof profileRows)[number] | null;
+  })[] = [];
   const seen = new Set<string>();
   for (const u of userRows) {
     const profile = profileOfUser.get(u.id) ?? null;
-    chosen.push({ key: `u:${u.id}`, name: u.name, license: u.license, profile });
+    chosen.push({
+      key: `u:${u.id}`,
+      name: u.name,
+      license: u.license,
+      profile,
+      user: { id: u.id, role: u.role },
+      mainBranchId: u.branchId,
+    });
     if (profile) seen.add(profile.id);
   }
   for (const p of profileRows) {
@@ -112,12 +135,14 @@ export async function rosterStaff(
       name: p.userName ?? p.name,
       license: p.license,
       profile: p,
+      user: p.userId && p.userRole ? { id: p.userId, role: p.userRole } : null,
+      mainBranchId: p.userId ? p.userBranchId : p.branchId,
     });
     seen.add(p.id);
   }
 
   const ids = chosen.flatMap((c) => (c.profile ? [c.profile.id] : []));
-  const [periods, pays] = ids.length
+  const [periods, pays, ots] = ids.length
     ? [
         await db
           .select({ profileId: staffEmployments.profileId, start: staffEmployments.startDate, end: staffEmployments.endDate })
@@ -132,8 +157,23 @@ export async function rosterStaff(
           })
           .from(salaryHistory)
           .where(inArray(salaryHistory.profileId, ids)),
+        await db
+          .select({
+            profileId: otRateHistory.profileId,
+            mode: otRateHistory.mode,
+            rate: otRateHistory.rate,
+            holidayRate: otRateHistory.holidayRate,
+            from: otRateHistory.effectiveFrom,
+          })
+          .from(otRateHistory)
+          .where(and(eq(otRateHistory.pharmacyId, pharmacyId), inArray(otRateHistory.profileId, ids))),
       ]
-    : [[], []];
+    : [[], [], []];
+  const order = new Map(
+    [...profileRows]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+      .map((p, index) => [p.id, index]),
+  );
 
   return chosen.map((c) => {
     const id = c.profile?.id ?? null;
@@ -142,12 +182,18 @@ export async function rosterStaff(
       // Rows without a profile still need a stable id for the coverage maths.
       profileId: id ?? c.key,
       profileIdOrNull: id,
+      user: c.user,
+      mainBranchId: c.mainBranchId,
       name: c.name,
       pharmacist: isPharmacist({ pharmacistLicense: c.license }),
       positions: (c.profile?.positions ?? []) as StaffPosition[],
       weeklyDayOff: c.profile?.weeklyDayOff ?? null,
       periods: periods.filter((p) => p.profileId === id).map(({ start, end }) => ({ start, end })),
       pay: pays.filter((p) => p.profileId === id).map(({ payType, amount, from }) => ({ payType, amount, from })),
+      ot: ots
+        .filter((o) => o.profileId === id)
+        .map(({ mode, rate, holidayRate, from }) => ({ mode, rate, holidayRate, from })),
+      order: (id ? order.get(id) : undefined) ?? profileRows.length,
     };
   });
 }
@@ -237,7 +283,7 @@ export function isHolidayFor(day: string, weeklyDayOff: number | null, holidays:
 /**
  * Minutes of overtime plus holiday work the person is rostered for in the
  * week of `day`, in every branch, with `change` applied (a shift being
- * added or edited; `replaceId` is the one it replaces).
+ * added or edited; `replaceIds` are the ones it replaces).
  */
 export async function weekCapMinutes(
   db: DbOrTx,
@@ -248,7 +294,7 @@ export async function weekCapMinutes(
     weeklyDayOff: number | null;
     rules: Pick<PayrollRules, "normalHoursDay">;
     change: Pick<RosterEntry, "day" | "startsAt" | "endsAt" | "breakMinutes" | "kind"> | null;
-    replaceId?: string | null;
+    replaceIds?: readonly string[];
   },
 ): Promise<number> {
   const from = weekStartOf(input.day);
@@ -262,7 +308,7 @@ export async function weekCapMinutes(
         eq(rosterEntries.profileId, input.profileId),
         gte(rosterEntries.day, from),
         lte(rosterEntries.day, to),
-        input.replaceId ? ne(rosterEntries.id, input.replaceId) : undefined,
+        input.replaceIds?.length ? notInArray(rosterEntries.id, [...input.replaceIds]) : undefined,
       ),
     );
   const holidays = await holidaysBetween(db, input.pharmacyId, from, to);

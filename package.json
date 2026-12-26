@@ -12,7 +12,7 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "registers:backfill": "tsx --env-file-if-exists=.env.local scripts/backfill-registers.ts",
-    "test": "tsx --test src/lib/dosing.test.ts src/lib/legal-class.test.ts src/lib/commission.test.ts src/lib/time-clock.test.ts src/lib/batch-details.test.ts src/lib/pharmacist-duty.test.ts src/lib/register-rules.test.ts src/lib/sale-limits.test.ts src/lib/roster.test.ts src/lib/payroll.test.ts src/lib/national-id.test.ts src/lib/label-layout.test.ts src/components/dispensing-sticker.test.tsx"
+    "test": "tsx --test src/lib/dosing.test.ts src/lib/legal-class.test.ts src/lib/commission.test.ts src/lib/time-clock.test.ts src/lib/batch-details.test.ts src/lib/pharmacist-duty.test.ts src/lib/register-rules.test.ts src/lib/sale-limits.test.ts src/lib/roster.test.ts src/lib/roster-calendar.test.ts src/lib/schedule.test.ts src/lib/payroll.test.ts src/lib/national-id.test.ts src/lib/label-layout.test.ts src/components/dispensing-sticker.test.tsx"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",

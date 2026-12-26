@@ -45,6 +45,17 @@ export function lineText(line: PayLine, t: T, f: Format): { label: string; detai
     case "ot":
     case "holiday":
     case "holiday_ot":
+      // Overtime at the person's fixed rate: "10 h × 160 = 1,600".
+      if (line.multiplier === null && line.kind !== "holiday") {
+        return {
+          label: t(line.kind === "ot" ? "payroll.line_ot_fixed" : "payroll.line_holiday_ot_fixed"),
+          detail: t("payroll.detailHoursFixed", {
+            hours: f.number(line.quantity),
+            rate: f.number(line.rate),
+            amount: f.number(line.amount),
+          }),
+        };
+      }
       return {
         label: t(`payroll.line_${line.kind}`, { x }),
         detail: t("payroll.detailHours", { hours: two(line.quantity ?? 0), rate: two(line.rate ?? 0), x }),

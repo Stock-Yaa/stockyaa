@@ -4,10 +4,10 @@ import Link from "next/link";
 import { Pagination } from "@/components/ui/list-controls";
 import { EmptyState } from "@/components/ui/page";
 import { getDb } from "@/db";
-import { notifications, type Notification, type NotificationType } from "@/db/schema";
+import { notifications, type LeaveKind, type Notification, type NotificationType } from "@/db/schema";
 import type { MessageKey, Translate } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
-import { canSwitchBranch } from "@/lib/active-branch";
+import { canSwitchBranch, switchBranchHref } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { listBranches } from "@/lib/branches";
 import type { Format } from "@/lib/format";
@@ -16,6 +16,7 @@ import { pageTitle } from "@/lib/metadata";
 import { PRICE_LEVEL_LABEL } from "@/lib/price-labels";
 import { visibleNotifications } from "@/lib/notifications";
 import { pageCountOf, parsePage } from "@/lib/pagination";
+import { LEAVE_LABEL } from "@/lib/staff-labels";
 import { now } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { MarkAllReadButton, NotificationItem, ScanNowButton } from "./notification-controls";
@@ -30,6 +31,8 @@ const URGENCY_ORDER: NotificationType[] = [
   "price_discount",
   "stock_request",
   "stock_request_answered",
+  "schedule_request",
+  "schedule_answer",
   "out_of_stock",
   "expired",
   "low_stock",
@@ -120,6 +123,17 @@ const TEXT: Record<NotificationType, { title: MessageKey; body: MessageKey; href
     body: "stockRequests.notifyDeclinedBody",
     href: "/transfers/requests",
   },
+  // Both by what was asked or answered (see describeSchedule).
+  schedule_request: {
+    title: "schedule.notifyWishesTitle",
+    body: "schedule.notifyWishesBody",
+    href: "/staff/schedule",
+  },
+  schedule_answer: {
+    title: "schedule.notifyApprovedTitle",
+    body: "schedule.notifyApprovedBody",
+    href: "/staff/wishes",
+  },
   // Links to the sale itself (see describe).
   price_discount: {
     title: "notifications.priceDiscountTitle",
@@ -135,8 +149,42 @@ const CASH_REVIEW_BODY: Record<string, MessageKey> = {
   payout: "notifications.cashPayoutBody",
 };
 
+/** Wishes, leave, the month's schedule and changed shifts. */
+function describeSchedule(n: Notification, t: Translate, f: Format, branchId: string) {
+  const d = n.data;
+  const text = (key: string) => String(d[key] ?? "");
+  const month = text("month");
+  const vars = {
+    name: text("name"),
+    month: month ? f.monthLong(month) : "",
+    day: d.day ? f.day(text("day")) : "",
+    time: d.time ? text("time") : t("schedule.dayOff"),
+    days: Number(d.leaveDays ?? 0),
+    dates: d.from ? (d.from === d.to ? f.day(text("from")) : `${f.dayShort(text("from"))} – ${f.day(text("to"))}`) : "",
+    leave: d.leave ? t(LEAVE_LABEL[d.leave as LeaveKind]) : "",
+  };
+  const yes = d.answer === "approved";
+  const [title, body]: [MessageKey, MessageKey] =
+    n.type === "schedule_request"
+      ? d.kind === "change"
+        ? ["schedule.notifyChangeTitle", "schedule.notifyChangeBody"]
+        : ["schedule.notifyWishesTitle", vars.days > 0 ? "schedule.notifyWishesLeave" : "schedule.notifyWishesBody"]
+      : d.kind === "leave"
+        ? [yes ? "schedule.notifyLeaveYes" : "schedule.notifyLeaveNo", "schedule.notifyLeaveBody"]
+        : d.kind === "change"
+          ? [yes ? "schedule.notifyChangeYes" : "schedule.notifyChangeNo", "schedule.notifyChangeBody"]
+          : d.kind === "reminder"
+            ? ["schedule.notifyReminderTitle", "schedule.notifyReminderBody"]
+            : ["schedule.notifyApprovedTitle", "schedule.notifyApprovedBody"];
+  const href = `${TEXT[n.type].href}?month=${month}`;
+  // A manager's page shows one branch: go to the one that asks.
+  const elsewhere = n.type === "schedule_request" && n.branchId !== null && n.branchId !== branchId;
+  return { title: t(title, vars), body: t(body, vars), href: elsewhere ? switchBranchHref(n.branchId!, href) : href };
+}
+
 /** Title and body in the reader's language, from the stored figures. */
-function describe(n: Notification, t: Translate, f: Format) {
+function describe(n: Notification, t: Translate, f: Format, branchId: string) {
+  if (n.type === "schedule_request" || n.type === "schedule_answer") return describeSchedule(n, t, f, branchId);
   const d = n.data;
   const vars = {
     name: String(d.name ?? ""),
@@ -299,7 +347,7 @@ export default async function NotificationsPage({
         <>
           <ul className="grid gap-3">
             {rows.map((n) => {
-              const text = describe(n, t, f);
+              const text = describe(n, t, f, viewer.branch.id);
               return (
                 <li key={n.id}>
                   <NotificationItem

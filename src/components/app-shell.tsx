@@ -14,7 +14,9 @@ import {
   ChartLine,
   ChartSpline,
   CircleUser,
+  CalendarCheck,
   CalendarDays,
+  CalendarHeart,
   CalendarOff,
   Clock,
   ClipboardList,
@@ -142,6 +144,8 @@ const PHARMACY_NAV: NavEntry[] = [
     items: [
       { href: "/staff", label: "nav.staffList", icon: UsersRound, adminOnly: true },
       { href: "/staff/roster", label: "nav.roster", icon: CalendarDays },
+      { href: "/staff/schedule", label: "nav.schedule", icon: CalendarCheck, managersOnly: true },
+      { href: "/staff/wishes", label: "nav.wishes", icon: CalendarHeart, notForAdmins: true },
       { href: "/staff/time", label: "nav.timeClock", icon: Clock },
       { href: "/staff/leave", label: "nav.leave", icon: CalendarOff },
       { href: "/staff/holidays", label: "nav.holidays", icon: PartyPopper, adminOnly: true },
@@ -206,6 +210,7 @@ function pharmacyNav(role: string, multiBranch: boolean, pharmacist: boolean): N
   const isAdmin = role === "admin";
   const visible = (link: NavLink) =>
     (isAdmin || !link.adminOnly) &&
+    !(isAdmin && link.notForAdmins) &&
     (isAdmin || role === "manager" || !link.managersOnly) &&
     (isAdmin || role === "manager" || pharmacist || !link.pharmacistsOnly) &&
     (multiBranch || !link.multiBranchOnly);

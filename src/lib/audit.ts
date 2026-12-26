@@ -10,7 +10,7 @@ export async function writeAudit(
   input: {
     pharmacyId: string;
     branchId?: string | null;
-    entity: "time_entry" | "salary" | "employment" | "staff_profile" | "payroll_run" | "payroll_line" | "salary_advance";
+    entity: "time_entry" | "salary" | "ot_rate" | "employment" | "staff_profile" | "payroll_run" | "payroll_line" | "salary_advance";
     entityId: string;
     action: "create" | "update" | "delete";
     before?: Record<string, unknown> | null;

@@ -1,5 +1,5 @@
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
-import type { DbOrTx } from "@/db";
+import type { DbOrTx, Tx } from "@/db";
 import { LEAVE_KINDS, leavePolicies, leaveRecords, staffEmployments, type LeaveKind } from "@/db/schema";
 
 /*
@@ -67,6 +67,49 @@ export function paidPortion(policy: LeavePolicy, days: number, paidUsed: number,
   if (policy.paidDays <= 0) return 0;
   if (policy.minServiceMonths > 0 && (serviceMonths === null || serviceMonths < policy.minServiceMonths)) return 0;
   return Math.max(0, Math.min(days, policy.paidDays - paidUsed));
+}
+
+/**
+ * Writes a leave record, paid from what is left of the year's entitlement.
+ * Null when the person already has leave on some of the days.
+ */
+export async function addLeave(
+  tx: Tx,
+  input: {
+    pharmacyId: string;
+    profileId: string;
+    kind: LeaveKind;
+    startDate: string;
+    endDate: string;
+    days: number;
+    note: string | null;
+    createdBy: string;
+    /** Months of service on the first day. */
+    serviceMonths: number;
+  },
+): Promise<{ id: string; paidDays: number } | null> {
+  const { pharmacyId, profileId, kind, startDate, endDate, days } = input;
+  const [overlap] = await tx
+    .select({ id: leaveRecords.id })
+    .from(leaveRecords)
+    .where(
+      and(
+        eq(leaveRecords.pharmacyId, pharmacyId),
+        eq(leaveRecords.profileId, profileId),
+        lte(leaveRecords.startDate, endDate),
+        gte(leaveRecords.endDate, startDate),
+      ),
+    )
+    .limit(1);
+  if (overlap) return null;
+  const policies = await getLeavePolicies(tx, pharmacyId);
+  const used = await leaveUsed(tx, pharmacyId, startDate.slice(0, 4), [profileId]);
+  const paidDays = paidPortion(policies[kind], days, used.get(profileId)?.get(kind)?.paidDays ?? 0, input.serviceMonths);
+  const [record] = await tx
+    .insert(leaveRecords)
+    .values({ pharmacyId, profileId, kind, startDate, endDate, days, paidDays, note: input.note, createdBy: input.createdBy })
+    .returning({ id: leaveRecords.id });
+  return { id: record.id, paidDays };
 }
 
 export type LeaveUse = { days: number; paidDays: number };

@@ -90,6 +90,34 @@ describe("hours worked", () => {
     assert.equal(by("holiday").amount, 400);
   });
 
+  it("fixed overtime rate: 10 h × 160 = 1,600; without one still 1.5×", () => {
+    const day = [{ day: "2027-01-04", holiday: false, regular: 480, overtime: 600 }];
+    const fixed = [{ mode: "fixed" as const, rate: 160, holidayRate: null, from: "2027-01-01" }];
+    const [line] = workLines(day, [monthly(24000)], rules, fixed);
+    assert.deepEqual([line.quantity, line.rate, line.multiplier, line.amount], [10, 160, null, 1600]);
+    const [standard] = workLines(day, [monthly(24000)], rules);
+    assert.deepEqual([standard.rate, standard.multiplier, standard.amount], [100, 1.5, 1500]);
+  });
+
+  it("a new overtime rate applies from its date, and can go back to the multiple", () => {
+    const work = (day: string) => ({ day, holiday: false, regular: 480, overtime: 60 });
+    const rates = [
+      { mode: "fixed" as const, rate: 160, holidayRate: null, from: "2027-01-10" },
+      { mode: "multiplier" as const, rate: null, holidayRate: null, from: "2027-01-20" },
+    ];
+    const lines = workLines([work("2027-01-09"), work("2027-01-10"), work("2027-01-19"), work("2027-01-20")], [monthly(24000)], rules, rates);
+    assert.deepEqual(lines.map((l) => [l.quantity, l.rate, l.multiplier, l.amount]), [[2, 100, 1.5, 300], [2, 160, null, 320]]);
+  });
+
+  it("overtime on a day off: its own fixed rate, or 3× when blank; normal hours that day are unchanged", () => {
+    const day = [{ day: "2027-01-01", holiday: true, regular: 480, overtime: 60 }];
+    const row = { mode: "fixed" as const, rate: 160, holidayRate: 320, from: "2027-01-01" };
+    const amounts = (ot: (typeof row | { mode: "fixed"; rate: number; holidayRate: null; from: string })[]) =>
+      workLines(day, [monthly(24000)], rules, ot).map((l) => l.amount);
+    assert.deepEqual(amounts([row]), [800, 320]);
+    assert.deepEqual(amounts([{ ...row, holidayRate: null }]), [800, 300]);
+  });
+
   it("changing the overtime rate setting changes the pay (test 7)", () => {
     const day = [{ day: "2027-01-04", holiday: false, regular: 480, overtime: 600 }];
     assert.equal(workLines(day, [monthly(15000)], { ...rules, otRate: 2 })[0].amount, 1250);

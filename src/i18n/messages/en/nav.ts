@@ -15,6 +15,8 @@ const nav = {
   timeClock: "Time clock",
   roster: "Roster",
   leave: "Leave",
+  schedule: "Monthly schedule",
+  wishes: "My wishes",
   holidays: "Public holidays",
   payrollSettings: "Payroll settings",
   groupPlatform: "Platform",

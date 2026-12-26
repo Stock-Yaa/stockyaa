@@ -16,6 +16,8 @@ const nav: typeof en = {
   timeClock: "ลงเวลาทำงาน",
   roster: "ตารางงาน",
   leave: "การลา",
+  schedule: "จัดตารางรายเดือน",
+  wishes: "คำขอของฉัน",
   holidays: "วันหยุดนักขัตฤกษ์",
   payrollSettings: "ตั้งค่าเงินเดือน",
   groupPlatform: "แพลตฟอร์ม",

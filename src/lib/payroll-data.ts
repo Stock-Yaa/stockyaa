@@ -3,6 +3,7 @@ import type { DbOrTx } from "@/db";
 import {
   branches,
   leaveRecords,
+  otRateHistory,
   payrollLines,
   payrollRuns,
   payrollSlips,
@@ -35,6 +36,7 @@ import {
 } from "./payroll";
 import type { PayrollRules } from "./payroll-rules";
 import { holidaysBetween, isHolidayFor } from "./roster-data";
+import type { OtRow } from "./roster";
 import { checkEntry } from "./roster-time";
 import { now } from "./time";
 import { entryMinutes, monthHours, needsFix } from "./time-clock";
@@ -126,6 +128,7 @@ type Person = {
   bankAccount: string | null;
   periods: Period[];
   pay: PayRow[];
+  ot: OtRow[];
 };
 
 async function people(db: DbOrTx, pharmacyId: string): Promise<Person[]> {
@@ -163,6 +166,16 @@ async function people(db: DbOrTx, pharmacyId: string): Promise<Person[]> {
     })
     .from(salaryHistory)
     .where(and(eq(salaryHistory.pharmacyId, pharmacyId), inArray(salaryHistory.profileId, ids)));
+  const ots = await db
+    .select({
+      profileId: otRateHistory.profileId,
+      mode: otRateHistory.mode,
+      rate: otRateHistory.rate,
+      holidayRate: otRateHistory.holidayRate,
+      from: otRateHistory.effectiveFrom,
+    })
+    .from(otRateHistory)
+    .where(and(eq(otRateHistory.pharmacyId, pharmacyId), inArray(otRateHistory.profileId, ids)));
   return rows.map((r) => ({
     profileId: r.profileId,
     userId: r.userId,
@@ -176,6 +189,9 @@ async function people(db: DbOrTx, pharmacyId: string): Promise<Person[]> {
     bankAccount: r.bankAccount,
     periods: periods.filter((p) => p.profileId === r.profileId).map(({ start, end }) => ({ start, end })),
     pay: pays.filter((p) => p.profileId === r.profileId).map(({ payType, amount, from }) => ({ payType, amount, from })),
+    ot: ots
+      .filter((o) => o.profileId === r.profileId)
+      .map(({ mode, rate, holidayRate, from }) => ({ mode, rate, holidayRate, from })),
   }));
 }
 
@@ -338,7 +354,7 @@ export async function draftPayroll(
         days,
         rules,
       ),
-      ...workLines([...(work.get(person.profileId)?.values() ?? [])].sort((a, b) => a.day.localeCompare(b.day)), person.pay, rules),
+      ...workLines([...(work.get(person.profileId)?.values() ?? [])].sort((a, b) => a.day.localeCompare(b.day)), person.pay, rules, person.ot),
     ];
     const own = commission.get(person.profileId);
     if (own) lines.push(own);

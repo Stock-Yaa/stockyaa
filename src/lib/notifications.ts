@@ -50,6 +50,7 @@ const MANAGER_TYPES: NotificationType[] = [
   "missed_clock_out",
   "registers_unprinted",
   "unapproved_overtime",
+  "schedule_request",
 ];
 
 type NewNotification = typeof notifications.$inferInsert;
@@ -324,7 +325,7 @@ export async function scanNotificationsIfDue(db: DbOrTx, pharmacy: Pharmacy): Pr
 
 /** Who is looking: the user and their pharmacy and branch, as requirePharmacy() returns them. */
 export type NotificationViewer = {
-  user: Pick<User, "role">;
+  user: Pick<User, "id" | "role">;
   pharmacy: Pick<Pharmacy, "id">;
   branch: Pick<Branch, "id">;
 };
@@ -333,13 +334,17 @@ export type NotificationViewer = {
  * The notifications a user may see and mark read: admins see the whole
  * pharmacy; managers and staff see their own branch's alerts and the
  * pharmacy-wide ones, and only managers their branch's cash reviews and
- * discount flags.
+ * discount flags. A notification for one person is seen by that person
+ * only, whichever branch they work in at the moment.
  */
 export function visibleNotifications({ user, pharmacy, branch }: NotificationViewer): SQL {
-  const mine = eq(notifications.pharmacyId, pharmacy.id);
-  if (canSwitchBranch(user)) return mine;
+  const ofPharmacy = eq(notifications.pharmacyId, pharmacy.id);
+  return and(ofPharmacy, or(eq(notifications.userId, user.id), and(isNull(notifications.userId), visibleToRole(user, branch))))!;
+}
+
+function visibleToRole(user: NotificationViewer["user"], branch: NotificationViewer["branch"]): SQL | undefined {
+  if (canSwitchBranch(user)) return undefined;
   return and(
-    mine,
     // Cash reviews and discount flags are for managers (of their own branch, below).
     user.role === "manager" ? undefined : notInArray(notifications.type, MANAGER_TYPES),
     or(

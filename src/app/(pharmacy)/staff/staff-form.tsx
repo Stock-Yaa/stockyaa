@@ -7,12 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import { useFormAction } from "@/components/ui/use-form-action";
-import { PAY_TYPES, STAFF_POSITIONS, WHT_TYPES, type PayType, type WhtType } from "@/db/schema";
+import { STAFF_POSITIONS, WHT_TYPES, type WhtType } from "@/db/schema";
 import { useT } from "@/i18n/client";
-import { PAY_LABEL, POSITION_LABEL, WEEKDAY_LABEL, WHT_LABEL } from "@/lib/staff-labels";
+import type { RateRules } from "@/lib/roster";
+import { POSITION_LABEL, WEEKDAY_LABEL, WHT_LABEL } from "@/lib/staff-labels";
 import { saveStaffProfile } from "./actions";
+import { PayFields, type PayFieldValues } from "./pay-fields";
 
-export type StaffFormValues = {
+export type StaffFormValues = PayFieldValues & {
   /** "u:<user id>", "p:<profile id>" or "new". */
   person: string;
   name: string;
@@ -21,14 +23,10 @@ export type StaffFormValues = {
   branchId: string | null;
   positions: string[];
   weeklyDayOff: number | null;
-  startDate: string;
   endDate: string;
   /** The latest period has ended: offer a new one. */
   ended: boolean;
   periods: { startDate: string; endDate: string | null }[];
-  payType: PayType;
-  payAmount: number | null;
-  rates: { payType: PayType; amount: number; effectiveFrom: string }[];
   inSso: boolean;
   nationalId: string;
   whtType: WhtType;
@@ -43,10 +41,12 @@ export function StaffFormButton({
   values,
   branches,
   today,
+  rules,
 }: {
   values: StaffFormValues;
   branches: { id: string; name: string }[];
   today: string;
+  rules: RateRules;
 }) {
   const t = useT();
   const f = useFormat();
@@ -56,7 +56,6 @@ export function StaffFormButton({
   const { onSubmit, onChange, pending, errors } = useFormAction(saveStaffProfile, { onSuccess: () => setOpen(false) });
   const isNew = values.person === "new";
   const title = isNew ? t("staff.addTitle") : t("staff.editTitle", { name: values.name });
-  const hasRates = values.rates.length > 0;
 
   return (
     <>
@@ -201,52 +200,7 @@ export function StaffFormButton({
             )}
           </fieldset>
 
-          <fieldset className="grid gap-4">
-            <legend className="mb-1 text-sm font-semibold">{t("staff.sectionPay")}</legend>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Field label={t("staff.payType")} htmlFor="staff-paytype" error={errors.payType} required>
-                <Select id="staff-paytype" name="payType" defaultValue={values.payType}>
-                  {PAY_TYPES.map((p) => (
-                    <option key={p} value={p}>
-                      {t(PAY_LABEL[p])}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label={t("staff.payAmount")} htmlFor="staff-amount" error={errors.payAmount} hint={t("staff.payAmountHint")}>
-                <Input
-                  id="staff-amount"
-                  name="payAmount"
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  step="0.01"
-                  defaultValue={values.payAmount ?? ""}
-                />
-              </Field>
-              <Field
-                label={t("staff.payFrom")}
-                htmlFor="staff-payfrom"
-                error={errors.payFrom}
-                hint={hasRates ? t("staff.payFromHint") : t("staff.payFromFirstHint")}
-              >
-                <Input id="staff-payfrom" name="payFrom" type="date" defaultValue={hasRates ? today : ""} />
-              </Field>
-            </div>
-            {hasRates && (
-              <ul className="grid gap-0.5 text-xs text-muted-foreground">
-                {values.rates.map((r) => (
-                  <li key={r.effectiveFrom}>
-                    {t("staff.rateLine", {
-                      from: f.day(r.effectiveFrom),
-                      amount: f.money(r.amount),
-                      type: t(PAY_LABEL[r.payType]),
-                    })}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </fieldset>
+          <PayFields values={values} today={today} rules={rules} errors={errors} />
 
           <fieldset className="grid gap-4">
             <legend className="mb-1 text-sm font-semibold">{t("staff.sectionTax")}</legend>

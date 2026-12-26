@@ -14,6 +14,8 @@ export type NavLink = {
   icon: LucideIcon;
   /** Shown to pharmacy admins only. */
   adminOnly?: boolean;
+  /** Hidden from pharmacy admins: what staff ask their manager. */
+  notForAdmins?: boolean;
   /** Shown to admins and managers, not staff (pages with patient data). */
   managersOnly?: boolean;
   /** Shown to admins, managers and pharmacists (the drug registers). */

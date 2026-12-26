@@ -1,5 +1,6 @@
-import type { RosterKind, StaffPosition } from "@/db/schema";
+import type { OtMode, RosterKind, StaffPosition } from "@/db/schema";
 import type { PayrollRules } from "./payroll-rules";
+import { round2 } from "./utils";
 
 /*
  * Roster maths (Module 4, phase C). Pure and client-safe: the roster page,
@@ -27,6 +28,9 @@ export function formatClock(minutes: number): string {
   const m = ((Math.round(minutes) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
+
+/** Minutes as hours with one decimal: 510 -> "8.5". */
+export const hoursText = (minutes: number) => String(Math.round((minutes / 60) * 10) / 10);
 
 export type Span = { start: number; end: number };
 
@@ -316,17 +320,71 @@ export function hourlyRateOf(payType: "monthly" | "hourly", amount: number, rule
   return amount / days / hours;
 }
 
+/** The least the law allows for an hour of overtime, as a multiple of the hourly rate. */
+export const LEGAL_OT_MULTIPLE = { workday: 1.5, holiday: 3 } as const;
+
+/** How a person's overtime is paid from a date on. */
+export type OtRow = { mode: OtMode; rate: number | null; holidayRate: number | null; from: string };
+
+/** The latest row from on or before `day` (pay or overtime rates). */
+export function rowOn<R extends { from: string }>(rows: readonly R[], day: string): R | null {
+  let found: R | null = null;
+  for (const row of rows) if (row.from <= day && (!found || row.from > found.from)) found = row;
+  return found;
+}
+
+/**
+ * What an hour of overtime pays: the person's fixed rate (multiplier null),
+ * or the hourly rate times the settings' multiple. `ot` is the row in force
+ * that day; none, or no fixed rate for days off, means the settings' multiple.
+ */
+export function otPrice(
+  holidayDay: boolean,
+  hourlyRate: number,
+  rules: Pick<RateRules, "otRate" | "holidayOtRate">,
+  ot: Pick<OtRow, "mode" | "rate" | "holidayRate"> | null,
+): { rate: number; multiplier: number | null } {
+  const fixed = ot?.mode === "fixed" ? (holidayDay ? ot.holidayRate : ot.rate) : null;
+  if (fixed !== null) return { rate: fixed, multiplier: null };
+  return { rate: hourlyRate, multiplier: holidayDay ? rules.holidayOtRate : rules.otRate };
+}
+
+/**
+ * The least an hour of overtime may legally pay on `day`, on a workday and
+ * on a day off or holiday, from the pay in force then; null with no pay set.
+ */
+export function minimumOt(
+  pay: readonly { payType: "monthly" | "hourly"; amount: number; from: string }[],
+  day: string,
+  rules: RateRules,
+): { workday: number; holiday: number } | null {
+  const row = rowOn(pay, day);
+  if (!row || !Number.isFinite(row.amount)) return null;
+  const hourly = hourlyRateOf(row.payType, row.amount, rules);
+  return { workday: round2(hourly * LEGAL_OT_MULTIPLE.workday), holiday: round2(hourly * LEGAL_OT_MULTIPLE.holiday) };
+}
+
 /**
  * What the extra work costs on top of normal pay: overtime, holiday hours
  * (monthly staff get the extra only, already being paid for the day) and
- * holiday overtime. Not rounded.
+ * holiday overtime. `ot` is how the person's overtime is paid that day. Not rounded.
  */
-export function extraCost(pay: ShiftPay, payType: "monthly" | "hourly", hourlyRate: number, rules: RateRules): number {
+export function extraCost(
+  pay: ShiftPay,
+  payType: "monthly" | "hourly",
+  hourlyRate: number,
+  rules: RateRules,
+  ot: OtRow | null = null,
+): number {
+  const perHour = (holidayDay: boolean) => {
+    const price = otPrice(holidayDay, hourlyRate, rules, ot);
+    return price.rate * (price.multiplier ?? 1);
+  };
   const holidayRate = payType === "monthly" ? rules.holidayRateMonthly : rules.holidayRateHourly;
   return (
-    (pay.ot / 60) * hourlyRate * rules.otRate +
+    (pay.ot / 60) * perHour(false) +
     (pay.holiday / 60) * hourlyRate * holidayRate +
-    (pay.holidayOt / 60) * hourlyRate * rules.holidayOtRate
+    (pay.holidayOt / 60) * perHour(true)
   );
 }
 

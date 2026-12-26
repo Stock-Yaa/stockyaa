@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb, type DbOrTx } from "@/db";
-import { ROSTER_KINDS, branches, rosterEntries, staffProfiles, users, type RosterKind } from "@/db/schema";
+import { ROSTER_KINDS, rosterEntries, staffProfiles, users, type RosterKind } from "@/db/schema";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
@@ -12,16 +12,15 @@ import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { isCalendarDay } from "@/lib/dates";
 import { getPayrollRules } from "@/lib/payroll-rules";
-import { DAY_MINUTES, clockSpan, plusDays } from "@/lib/roster";
+import { clockSpan, plusDays } from "@/lib/roster";
 import { weekCapMinutes } from "@/lib/roster-data";
+import { shiftRefusal } from "@/lib/roster-write";
 import { employedOn, parsePersonKey, profileForUser } from "@/lib/time-clock";
 import { formToObject, optionalId, optionalText } from "@/lib/validation";
 
 const PAGE = "/staff/roster";
 
 type T = Awaited<ReturnType<typeof getT>>;
-
-const hoursText = (minutes: number) => String(Math.round((minutes / 60) * 10) / 10);
 
 const shiftSchema = z.object({
   id: optionalId,
@@ -62,48 +61,6 @@ async function profileOf(
     .leftJoin(users, eq(users.id, staffProfiles.userId))
     .where(and(eq(staffProfiles.id, profileId), eq(staffProfiles.pharmacyId, pharmacyId)));
   return profile ? { profileId: profile.id, name: profile.userName ?? profile.name, weeklyDayOff: profile.weeklyDayOff } : null;
-}
-
-/** Minutes of a shift relative to midnight of `day` (its own day, or the day before or after). */
-function spanOnDay(shift: { day: string; startsAt: string; endsAt: string }, day: string) {
-  const span = clockSpan(shift.startsAt, shift.endsAt);
-  if (!span) return null;
-  const offset = shift.day === day ? 0 : shift.day < day ? -DAY_MINUTES : DAY_MINUTES;
-  return { start: span.start + offset, end: span.end + offset };
-}
-
-/** Another shift of the person that overlaps this one, in any branch. */
-async function overlapping(
-  db: DbOrTx,
-  pharmacyId: string,
-  profileId: string,
-  shift: { day: string; startsAt: string; endsAt: string },
-  exceptId: string | null,
-): Promise<{ branchName: string } | null> {
-  const rows = await db
-    .select({
-      day: rosterEntries.day,
-      startsAt: rosterEntries.startsAt,
-      endsAt: rosterEntries.endsAt,
-      branchName: branches.name,
-    })
-    .from(rosterEntries)
-    .innerJoin(branches, eq(branches.id, rosterEntries.branchId))
-    .where(
-      and(
-        eq(rosterEntries.pharmacyId, pharmacyId),
-        eq(rosterEntries.profileId, profileId),
-        gte(rosterEntries.day, plusDays(shift.day, -1)),
-        lte(rosterEntries.day, plusDays(shift.day, 1)),
-        exceptId ? ne(rosterEntries.id, exceptId) : undefined,
-      ),
-    );
-  const mine = spanOnDay(shift, shift.day)!;
-  for (const row of rows) {
-    const other = spanOnDay(row, shift.day);
-    if (other && other.start < mine.end && other.end > mine.start) return { branchName: row.branchName };
-  }
-  return null;
 }
 
 /** A manager or admin adds a shift to the branch's roster, or changes one. */
@@ -154,29 +111,13 @@ async function saveChecked(
   },
 ): Promise<ActionState> {
   const { person, shift } = input;
-  if (!(await employedOn(db, person.profileId, shift.day))) {
-    return { ok: false, fieldErrors: { day: t("roster.notEmployed", { name: person.name }) } };
-  }
-  const clash = await overlapping(db, input.pharmacyId, person.profileId, shift, input.id);
-  if (clash) return { ok: false, fieldErrors: { startsAt: t("roster.overlaps", { name: person.name, branch: clash.branchName }) } };
-
-  // The legal cap on overtime plus holiday work in a week: blocked, not warned.
-  const rules = await getPayrollRules(db, input.pharmacyId);
-  const minutes = await weekCapMinutes(db, {
+  const refused = await shiftRefusal(db, t, {
     pharmacyId: input.pharmacyId,
-    profileId: person.profileId,
-    day: shift.day,
-    weeklyDayOff: person.weeklyDayOff,
-    rules,
-    change: shift,
-    replaceId: input.id,
+    person,
+    shift,
+    replaceIds: input.id ? [input.id] : [],
   });
-  if (minutes > rules.otCapWeek * 60) {
-    return {
-      ok: false,
-      message: t("roster.otCapBlocked", { name: person.name, hours: hoursText(minutes), cap: hoursText(rules.otCapWeek * 60) }),
-    };
-  }
+  if (refused) return refused.field ? { ok: false, fieldErrors: { [refused.field]: refused.message } } : { ok: false, message: refused.message };
 
   const values = { ...shift, profileId: person.profileId };
   if (input.id) {

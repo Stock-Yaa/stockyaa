@@ -5,10 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
+  OT_MODES,
   PAY_TYPES,
   STAFF_POSITIONS,
   WHT_TYPES,
   branches,
+  otRateHistory,
   salaryHistory,
   staffEmployments,
   staffProfiles,
@@ -48,6 +50,16 @@ const blankToNull = (v: unknown) =>
 const toNumber = (v: unknown) =>
   v === undefined ? null : typeof v === "string" ? (v.trim() === "" ? null : Number(v)) : v;
 
+// A fixed overtime rate per hour; blank = none.
+const otAmount = z.preprocess(
+  toNumber,
+  z
+    .number({ error: "common.invalidNumber" })
+    .min(0.01, "common.mustBePositive")
+    .max(100_000, "common.invalidNumber")
+    .nullable(),
+);
+
 const schema = z
   .object({
     person: z.string(),
@@ -80,6 +92,10 @@ const schema = z
         .nullable(),
     ),
     payFrom: optionalDate,
+    otMode: z.enum(OT_MODES, { error: "common.invalidChoice" }),
+    otRate: otAmount,
+    otHolidayRate: otAmount,
+    otFrom: optionalDate,
     inSso: checkbox,
     nationalId: z.preprocess(
       (v) => blankToNull(typeof v === "string" ? normaliseNationalId(v) : v),
@@ -105,6 +121,13 @@ const schema = z
         message: "staff.endBeforeStart",
       });
     }
+    if (v.otMode === "fixed" && v.otRate === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["otRate"],
+        message: "common.required",
+      });
+    }
     if (v.whtType !== "none" && v.whtValue === null) {
       ctx.addIssue({
         code: "custom",
@@ -123,7 +146,7 @@ const schema = z
 
 /**
  * Saves a staff profile (Module 4, phase B): job, employment period, pay
- * from a date, social security, withholding tax and bank. `person` is
+ * and overtime rate from a date, social security, withholding tax and bank. `person` is
  * "u:<user id>", "p:<profile id>" (no login) or "new" (no login). Admins only.
  */
 export async function saveStaffProfile(
@@ -382,6 +405,77 @@ export async function saveStaffProfile(
                 }
               : null,
             after: { payType: v.payType, amount, effectiveFrom: from },
+            userId: user.id,
+          });
+        }
+      }
+
+      // Overtime rate: from a date, like pay. No row means the settings'
+      // multiples, so the default is only stored to end a fixed rate. A rate
+      // below the legal minimum is warned about in the form, never refused.
+      const ot =
+        v.otMode === "fixed"
+          ? {
+              mode: v.otMode,
+              rate: round2(v.otRate ?? 0),
+              holidayRate:
+                v.otHolidayRate === null ? null : round2(v.otHolidayRate),
+            }
+          : { mode: v.otMode, rate: null, holidayRate: null };
+      const otRows = await tx
+        .select()
+        .from(otRateHistory)
+        .where(
+          and(
+            eq(otRateHistory.profileId, profileId),
+            eq(otRateHistory.pharmacyId, pharmacy.id),
+          ),
+        )
+        .orderBy(desc(otRateHistory.effectiveFrom));
+      const otFrom =
+        v.otFrom ??
+        (periods.length === 0 || v.newPeriod ? v.startDate : null);
+      if (!otFrom && (ot.mode === "fixed" || otRows.length > 0))
+        throw new Rollback({
+          ok: false,
+          fieldErrors: { otFrom: t("staff.otFromRequired") },
+        });
+      if (otFrom) {
+        const inEffect = otRows.find((r) => r.effectiveFrom <= otFrom);
+        const sameDay = otRows.find((r) => r.effectiveFrom === otFrom);
+        if (
+          (inEffect?.mode ?? "multiplier") !== ot.mode ||
+          (inEffect?.rate ?? null) !== ot.rate ||
+          (inEffect?.holidayRate ?? null) !== ot.holidayRate
+        ) {
+          if (sameDay) {
+            await tx
+              .update(otRateHistory)
+              .set({ ...ot, setBy: user.id })
+              .where(eq(otRateHistory.id, sameDay.id));
+          } else {
+            await tx.insert(otRateHistory).values({
+              ...ot,
+              pharmacyId: pharmacy.id,
+              profileId,
+              effectiveFrom: otFrom,
+              setBy: user.id,
+            });
+          }
+          await writeAudit(tx, {
+            pharmacyId: pharmacy.id,
+            entity: "ot_rate",
+            entityId: profileId,
+            action: sameDay ? "update" : "create",
+            before: inEffect
+              ? {
+                  mode: inEffect.mode,
+                  rate: inEffect.rate,
+                  holidayRate: inEffect.holidayRate,
+                  effectiveFrom: inEffect.effectiveFrom,
+                }
+              : null,
+            after: { ...ot, effectiveFrom: otFrom },
             userId: user.id,
           });
         }

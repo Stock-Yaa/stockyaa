@@ -1,27 +1,41 @@
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import type { DbOrTx } from "@/db";
 import { rosterEntries, type Branch, type LeaveKind, type RosterEntry } from "@/db/schema";
-import type { MessageKey, Translate } from "@/i18n/messages";
+import type { Translate } from "@/i18n/messages";
+import type { Format } from "@/lib/format";
 import { leaveDays } from "@/lib/leave";
 import { getPayrollRules, type PayrollRules } from "@/lib/payroll-rules";
 import {
   addPay,
   capMinutes,
   classifyShift,
+  clockSpan,
   dayCoverage,
   daysOffShort,
   extraCost,
-  formatClock,
   hourlyRateOf,
+  hoursText,
   longestRun,
   NO_PAY,
   openingOn,
   plusDays,
+  rowOn,
   weekStartOf,
   workMinutes,
   type DayCoverage,
-  type Problem,
 } from "@/lib/roster";
+import {
+  dayIssues,
+  dayListText,
+  groupIssues,
+  isEmptyDay,
+  issueState,
+  personColors,
+  problemText,
+  spanText,
+  type CalendarDay,
+  type CalendarShift,
+} from "@/lib/roster-calendar";
 import {
   branchRoster,
   branchSetup,
@@ -38,7 +52,14 @@ import { LEAVE_LABEL } from "@/lib/staff-labels";
 
 /* The roster page's data (Module 4, phase C): one week or one month of a branch. */
 
-export type Warning = { tone: "danger" | "warning"; text: string };
+/** One line of "To check". Days with the same problem are one line. */
+export type CheckItem = {
+  /** past: grey, nothing left to fix. later: grey, not planned yet. */
+  tone: "danger" | "warning" | "past" | "later";
+  text: string;
+  /** The first day and time to fill. */
+  fill?: { day: string; start: number; end: number; more: boolean };
+};
 
 export type PersonRow = {
   person: RosterStaff;
@@ -62,23 +83,14 @@ export type RosterView = {
   holidays: Map<string, string>;
   coverage: Map<string, DayCoverage>;
   rows: PersonRow[];
-  warnings: Warning[];
+  /** The calendar: whole weeks around the period. */
+  calendar: CalendarDay[];
+  colors: Map<string, number>;
+  checks: CheckItem[];
   totalExtraCost: number;
   rules: PayrollRules;
   hasOpeningHours: boolean;
 };
-
-export const PROBLEM_LABEL: Record<Problem, MessageKey> = {
-  gap: "roster.problem_gap",
-  noPharmacist: "roster.problem_noPharmacist",
-  fewPeople: "roster.problem_fewPeople",
-  fewPharmacists: "roster.problem_fewPharmacists",
-  fewAssistants: "roster.problem_fewAssistants",
-  fewCashiers: "roster.problem_fewCashiers",
-  tooMany: "roster.problem_tooMany",
-};
-
-export const hoursText = (minutes: number) => String(Math.round((minutes / 60) * 10) / 10);
 
 /** Every day from `from` to `to`. */
 export function dayRange(from: string, to: string): string[] {
@@ -95,11 +107,12 @@ export async function loadRosterView(
     from: string;
     to: string;
     mode: "week" | "month";
+    today: string;
     t: Translate;
-    formatDay: (day: string) => string;
+    f: Format;
   },
 ): Promise<RosterView> {
-  const { pharmacyId, branch, from, to, t } = input;
+  const { pharmacyId, branch, from, to, today, t } = input;
   const days = dayRange(from, to);
   const rules = await getPayrollRules(db, pharmacyId);
   const normalDay = Math.round(rules.normalHoursDay * 60);
@@ -148,7 +161,14 @@ export async function loadRosterView(
     );
   }
 
-  const warnings: Warning[] = [];
+  // Warnings about people: the same one on several days (or weeks) is one line.
+  const notes = new Map<string, { tone: "danger" | "warning"; past: boolean; days: string[]; text: (days: string) => string }>();
+  const note = (tone: "danger" | "warning", key: string, day: string, past: boolean, text: (days: string) => string) => {
+    const id = `${tone}|${past}|${key}`;
+    const found = notes.get(id);
+    if (found) found.days.push(day);
+    else notes.set(id, { tone, past, days: [day], text });
+  };
   const rows: PersonRow[] = [];
   let totalExtraCost = 0;
   for (const person of staff) {
@@ -172,7 +192,7 @@ export async function loadRosterView(
       const extra = payOf(e);
       if (capMinutes(extra) === 0) continue;
       if (!pay) cost = null;
-      else if (cost !== null) cost += extraCost(extra, pay.payType, hourlyRateOf(pay.payType, pay.amount, rules), rules);
+      else if (cost !== null) cost += extraCost(extra, pay.payType, hourlyRateOf(pay.payType, pay.amount, rules), rules, rowOn(person.ot, e.day));
     }
     const periodPay = mineAll.filter((e) => e.day >= from && e.day <= to).reduce((sum, e) => addPay(sum, payOf(e)), NO_PAY);
     rows.push({
@@ -191,64 +211,90 @@ export async function loadRosterView(
       const weekDays = dayRange(week, plusDays(week, 6));
       const weekPay = mineAll.filter((e) => e.day >= week && e.day <= weekDays[6]).reduce((sum, e) => addPay(sum, payOf(e)), NO_PAY);
       const minutes = capMinutes(weekPay);
+      const past = weekDays[6] < today;
       if (minutes > rules.otCapWeek * 60) {
-        warnings.push({
-          tone: "danger",
-          text: t("roster.warnOtCap", { name: person.name, hours: hoursText(minutes), cap: hoursText(rules.otCapWeek * 60) }),
-        });
+        note("danger", `cap|${person.key}|${minutes}`, week, past, (weeks) =>
+          t("roster.warnOtCap", { name: person.name, hours: hoursText(minutes), cap: hoursText(rules.otCapWeek * 60), weeks }),
+        );
       }
       const employedAllWeek = weekDays.every((day) => employedOnDay(person, day));
       if (rules.dayOffPeriod === "week" && employedAllWeek && weekDays.some((day) => worked.has(day))) {
         const short = daysOffShort(weekDays, worked, rules.dayOffCount);
         if (short > 0) {
-          warnings.push({
-            tone: "warning",
-            text: t("roster.warnDaysOffWeek", { name: person.name, off: rules.dayOffCount - short, required: rules.dayOffCount }),
-          });
+          note("warning", `week|${person.key}|${short}`, week, past, (weeks) =>
+            t("roster.warnDaysOffWeek", { name: person.name, off: rules.dayOffCount - short, required: rules.dayOffCount, weeks }),
+          );
         }
       }
     }
     if (input.mode === "month" && rules.dayOffPeriod === "month" && days.every((day) => employedOnDay(person, day)) && mineAll.length > 0) {
       const short = daysOffShort(days, worked, rules.dayOffCount);
       if (short > 0) {
-        warnings.push({
-          tone: "warning",
-          text: t("roster.warnDaysOffMonth", { name: person.name, off: rules.dayOffCount - short, required: rules.dayOffCount }),
-        });
+        note("warning", `month|${person.key}`, from, to < today, () =>
+          t("roster.warnDaysOffMonth", { name: person.name, off: rules.dayOffCount - short, required: rules.dayOffCount }),
+        );
       }
     }
     const run = longestRun(dayRange(wideFrom, to), worked);
-    if (run >= 7) warnings.push({ tone: "warning", text: t("roster.warnRun", { name: person.name, days: run }) });
+    if (run >= 7) note("warning", `run|${person.key}`, from, to < today, () => t("roster.warnRun", { name: person.name, days: run }));
     for (const e of mineHere) {
       const kind = myLeave.get(e.day);
       if (kind) {
-        warnings.push({
-          tone: "warning",
-          text: t("roster.warnLeave", { name: person.name, day: input.formatDay(e.day), kind: t(LEAVE_LABEL[kind]) }),
-        });
+        note("warning", `leave|${person.key}|${kind}`, e.day, e.day < today, (day) =>
+          t("roster.warnLeave", { name: person.name, day, kind: t(LEAVE_LABEL[kind]) }),
+        );
       }
       if (!employedOnDay(person, e.day)) {
-        warnings.push({ tone: "danger", text: t("roster.warnNotEmployed", { name: person.name, day: input.formatDay(e.day) }) });
+        note("danger", `employed|${person.key}`, e.day, e.day < today, (day) => t("roster.warnNotEmployed", { name: person.name, day }));
       }
     }
   }
 
-  // Cover: every piece of an opening day that breaks a rule.
-  for (const day of days) {
-    for (const segment of coverage.get(day)!.segments) {
-      if (segment.status === "ok") continue;
-      warnings.push({
-        tone: segment.status === "under" ? "danger" : "warning",
-        text: t("roster.warnSegment", {
-          day: input.formatDay(day),
-          from: formatClock(segment.start),
-          to: formatClock(segment.end),
-          problems: segment.problems.map((p) => t(PROBLEM_LABEL[p])).join(", "),
-        }),
-      });
+  // The calendar: whole weeks, the days of other months without their shifts.
+  const colors = personColors(rows.map((row) => ({ key: row.person.key, order: row.person.order })));
+  const calendar: CalendarDay[] = dayRange(weekStartOf(from), plusDays(weekStartOf(to), 6)).map((day) => {
+    const cover = coverage.get(day);
+    const base = { day, holiday: holidays.get(day) ?? null };
+    if (!cover) return { ...base, inside: false, open: null, closed: false, shifts: [], leave: [], issues: [], off: [] };
+    const shifts: CalendarShift[] = [];
+    const leaves: CalendarDay["leave"] = [];
+    const off: CalendarDay["off"] = [];
+    for (const { person, shifts: byDay, leave: onLeave } of rows) {
+      const who = { person: person.key, title: person.name, color: colors.get(person.key)! };
+      const mine = byDay.get(day) ?? [];
+      for (const e of mine) shifts.push(calendarShift(e, who));
+      const kind = onLeave.get(day);
+      if (kind) leaves.push({ ...who, kind });
+      else if (mine.length === 0 && employedOnDay(person, day)) off.push({ person: person.key, title: person.name });
     }
+    shifts.sort((x, y) => x.start - y.start || x.end - y.end);
+    return {
+      ...base,
+      inside: true,
+      open: cover.open,
+      closed: hasOpeningHours && !cover.open,
+      shifts,
+      leave: leaves,
+      issues: dayIssues(cover.segments, cover.open).map((issue) => ({ ...issue, state: issueState(day, issue, today) })),
+      off,
+    };
+  });
+
+  const list = (listed: readonly string[]) => dayListText(listed, input.f.dayShort, t);
+  const checks: CheckItem[] = groupIssues(calendar).map(({ issue, days: listed }): CheckItem => {
+    if (issue.state === "later") return { tone: "later", text: t("roster.checkLater", { days: list(listed) }) };
+    if (issue.state === "past" && isEmptyDay(issue)) return { tone: "past", text: t("roster.checkPastEmpty", { days: list(listed) }) };
+    const text = t("roster.warnSegment", { days: list(listed), time: spanText(issue), problems: problemText(issue.problems, t) });
+    if (issue.state === "past") return { tone: "past", text: t("roster.checkPast", { text }) };
+    if (issue.over) return { tone: "warning", text };
+    return { tone: "danger", text, fill: { day: listed[0], start: issue.start, end: issue.end, more: listed.length > 1 } };
+  });
+  for (const n of notes.values()) {
+    const text = n.text(list(n.days));
+    checks.push(n.past ? { tone: "past", text: t("roster.checkPast", { text }) } : { tone: n.tone, text });
   }
-  warnings.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "danger" ? -1 : 1));
+  const rank = { danger: 0, warning: 1, later: 2, past: 3 };
+  checks.sort((x, y) => rank[x.tone] - rank[y.tone] || (x.fill?.day ?? "9").localeCompare(y.fill?.day ?? "9"));
 
   return {
     from,
@@ -258,9 +304,31 @@ export async function loadRosterView(
     holidays,
     coverage,
     rows,
-    warnings,
+    calendar,
+    colors,
+    checks,
     totalExtraCost: round2(totalExtraCost),
     rules,
     hasOpeningHours,
+  };
+}
+
+/** A roster entry as the calendar shows it. */
+export function calendarShift(
+  entry: Pick<RosterEntry, "id" | "day" | "startsAt" | "endsAt" | "breakMinutes" | "kind" | "note">,
+  who: { person: string; title: string; color: number },
+): CalendarShift {
+  const span = clockSpan(entry.startsAt, entry.endsAt) ?? { start: 0, end: 0 };
+  return {
+    ...who,
+    ...span,
+    id: entry.id,
+    day: entry.day,
+    startsAt: entry.startsAt,
+    endsAt: entry.endsAt,
+    breakMinutes: entry.breakMinutes,
+    workMinutes: workMinutes(entry),
+    kind: entry.kind,
+    note: entry.note,
   };
 }

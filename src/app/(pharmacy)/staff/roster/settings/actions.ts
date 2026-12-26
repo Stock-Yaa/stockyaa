@@ -66,6 +66,36 @@ export async function saveOpeningHours(formData: FormData): Promise<ActionState>
   return { ok: true, message: t("roster.hoursSaved") };
 }
 
+const wholeNumber = (min: number, max: number) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN),
+    z.number({ error: "common.invalidNumber" }).int("common.invalidNumber").min(min, "common.invalidNumber").max(max, "common.invalidNumber"),
+  );
+
+const scheduleSchema = z.object({
+  // The law gives at least one day off a week, at most six days apart.
+  scheduleDaysOff: wholeNumber(4, 15),
+  scheduleMaxRun: wholeNumber(1, 6),
+  scheduleBreakMinutes: wholeNumber(0, 240),
+});
+
+/** How the branch's draft schedules are made. */
+export async function saveScheduleSettings(formData: FormData): Promise<ActionState> {
+  const { error, t, ctx } = await adminContext(formData);
+  if (error) return error;
+  const parsed = scheduleSchema.safeParse(formToObject(formData));
+  if (!parsed.success) return { ok: false, fieldErrors: fieldErrorsFrom(parsed.error, (m) => t(m as MessageKey)) };
+  const db = await getDb();
+  await db
+    .update(branches)
+    .set(parsed.data)
+    .where(and(eq(branches.id, ctx.branch.id), eq(branches.pharmacyId, ctx.pharmacy.id)));
+  refresh();
+  revalidatePath("/staff/schedule");
+  revalidatePath("/staff/wishes");
+  return { ok: true, message: t("schedule.settingsSaved") };
+}
+
 const dateSchema = z.object({
   day: z.string().refine(isCalendarDay, "common.invalidDate"),
   closed: checkbox,

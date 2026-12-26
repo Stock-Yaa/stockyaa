@@ -2,7 +2,9 @@
 
 import {
   Calculator,
+  CalendarCheck,
   CalendarClock,
+  CalendarHeart,
   CalendarX,
   CheckCheck,
   ClipboardPen,
@@ -81,6 +83,8 @@ const ICONS: Record<NotificationType, { icon: typeof Package; className: string 
   unapproved_overtime: { icon: Clock, className: "text-warning" },
   stock_request: { icon: Inbox, className: "text-info" },
   stock_request_answered: { icon: Inbox, className: "text-info" },
+  schedule_request: { icon: CalendarHeart, className: "text-info" },
+  schedule_answer: { icon: CalendarCheck, className: "text-info" },
 };
 
 /**

@@ -225,6 +225,20 @@
       "when": 1797774497727,
       "tag": "0031_staff_branches_stock_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798309574748,
+      "tag": "0032_fixed_ot_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798310821250,
+      "tag": "0033_staff_schedule_requests",
+      "breakpoints": true
     }
   ]
 }

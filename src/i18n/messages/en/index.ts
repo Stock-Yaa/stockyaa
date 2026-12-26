@@ -43,6 +43,7 @@ import staffSettings from "./staffSettings";
 import saleLimits from "./saleLimits";
 import roster from "./roster";
 import leave from "./leave";
+import schedule from "./schedule";
 import payroll from "./payroll";
 
 const messages = {
@@ -91,6 +92,7 @@ const messages = {
   saleLimits,
   roster,
   leave,
+  schedule,
   payroll,
 };
 
