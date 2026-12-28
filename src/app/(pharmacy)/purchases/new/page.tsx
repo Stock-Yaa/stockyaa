@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import { ArrowLeft, Pill } from "lucide-react";
+import { ArrowLeft, Camera, Pill } from "lucide-react";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/page";
@@ -58,6 +58,10 @@ export default async function NewPurchasePage() {
             : t("purchases.newDescription")
         }
       >
+        <Link href="/purchases/scan" className={buttonClass({ variant: "outline" })}>
+          <Camera />
+          {t("billScan.open")}
+        </Link>
         <Link href="/purchases" className={buttonClass({ variant: "outline" })}>
           <ArrowLeft />
           {t("common.back")}

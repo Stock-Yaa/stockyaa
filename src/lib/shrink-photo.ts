@@ -6,10 +6,14 @@
 
 const MAX_SIDE = 1600;
 
-export async function shrinkPhoto(file: File, name = "photo.jpg"): Promise<File> {
+export async function shrinkPhoto(
+  file: File,
+  name = "photo.jpg",
+  maxSide = MAX_SIDE,
+): Promise<File> {
   try {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);

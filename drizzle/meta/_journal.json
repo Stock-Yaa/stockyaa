@@ -239,6 +239,13 @@
       "when": 1798310821250,
       "tag": "0033_staff_schedule_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798317087862,
+      "tag": "0034_bill_reader",
+      "breakpoints": true
     }
   ]
 }

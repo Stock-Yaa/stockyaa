@@ -8,8 +8,16 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { PageHeader } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { drugTmtProducts, products, purchaseItems, purchases, suppliers } from "@/db/schema";
+import {
+  drugTmtProducts,
+  products,
+  purchaseItems,
+  purchasePhotos,
+  purchases,
+  suppliers,
+} from "@/db/schema";
 import { getT } from "@/i18n/server";
+import { getAiSettings } from "@/lib/ai-settings";
 import { requirePharmacy } from "@/lib/auth";
 import { pickManufacturer } from "@/lib/batch-details";
 import { branchScope, inScope } from "@/lib/branches";
@@ -82,6 +90,16 @@ export default async function PurchaseDetailPage({
     .where(eq(purchaseItems.purchaseId, purchase.id))
     .orderBy(asc(products.name), asc(purchaseItems.id));
 
+  const ai = await getAiSettings(db, pharmacy.id);
+  const photos = await db
+    .select({ id: purchasePhotos.id })
+    .from(purchasePhotos)
+    .where(and(eq(purchasePhotos.purchaseId, purchase.id), eq(purchasePhotos.pharmacyId, pharmacy.id)))
+    .orderBy(asc(purchasePhotos.page));
+
+  // A scanned bill keeps the amount billed; its unit costs are rounded to satang.
+  const lineTotal = round2(items.reduce((sum, item) => sum + round2(item.quantity * item.costPrice), 0));
+
   const lines = items.map((item) => ({
     ...item,
     productName: [item.productName, item.strength].filter(Boolean).join(" "),
@@ -117,6 +135,7 @@ export default async function PurchaseDetailPage({
             </ConfirmButton>
             <ReceivePurchaseButton
               purchaseId={purchase.id}
+              canReadPhotos={ai.hasKey}
               lines={lines.map((line) => ({
                 id: line.id,
                 productName: line.productName,
@@ -154,6 +173,24 @@ export default async function PurchaseDetailPage({
               </div>
             )}
           </dl>
+          {photos.length > 0 && (
+            <div className="mt-4">
+              <p className="text-sm text-muted-foreground">{t("billScan.billPhotos")}</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {photos.map((photo, i) => (
+                  <a key={photo.id} href={`/purchases/photos/${photo.id}`} target="_blank" rel="noreferrer">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- private file behind sign-in */}
+                    <img
+                      src={`/purchases/photos/${photo.id}`}
+                      alt={t("billScan.page", { number: i + 1 })}
+                      loading="lazy"
+                      className="h-24 w-20 rounded-md border border-border object-cover"
+                    />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -198,6 +235,11 @@ export default async function PurchaseDetailPage({
           </tr>
         </tfoot>
       </Table>
+      {lineTotal !== purchase.total && (
+        <p className="mt-2 text-right text-xs text-muted-foreground">
+          {t("billScan.roundingNote", { lines: f.money(lineTotal) })}
+        </p>
+      )}
     </>
   );
 }

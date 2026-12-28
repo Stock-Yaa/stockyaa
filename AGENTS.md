@@ -16,6 +16,8 @@ A pharmacy has one or more **branches** (`/branches`; the plan's `maxBranches` c
 
 The month's roster can be made from staff wishes: staff send them (and ask for leave or a changed shift) on `/staff/wishes`; managers answer, build a draft with the fixed rules of `src/lib/schedule.ts`, and approve it into the roster on `/staff/schedule`. Staff actions only write requests; after approval `roster_entries` is the truth, and every shift change passes `src/lib/roster-write.ts`. A notification with a `userId` is seen by that person only.
 
+A purchase can be filled in from photos of the supplier's bill (`/purchases/scan`, AI through the pharmacy's own OpenAI key in `src/lib/openai-vision.ts`). The AI only copies text; dates, matching, pack sizes and totals are worked out in `src/lib/bill-read.ts`, `bill-match.ts` and `bill-review.ts` (pure, tested). **Nothing the AI read reaches stock before a person ticks its row**: the app never sets `confirmed` itself, not even for remembered matches, and warnings about the whole bill need an answer. Free goods share the cost of the paid ones of the same product (the client's decision); a free row joins its paid row in `joinFreeRows`. It saves through `createPurchase`, like a purchase typed by hand.
+
 ## Standing requirements
 
 - **Bilingual: English and Thai.** No hard-coded UI text, ever. Every string lives in `src/i18n/messages/en/<namespace>.ts` with the same key in `src/i18n/messages/th/<namespace>.ts` (the Thai file is typed `typeof en`, so a missing key fails type-check). Keys are `"namespace.key"`; placeholders are `{name}`.

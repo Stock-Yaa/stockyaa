@@ -1,5 +1,5 @@
 import { and, count, desc, eq, ilike, inArray, or } from "drizzle-orm";
-import { ClipboardList, Plus } from "lucide-react";
+import { Camera, ClipboardList, Plus } from "lucide-react";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { FilterSelect, Pagination, SearchInput } from "@/components/ui/list-controls";
@@ -93,6 +93,10 @@ export default async function PurchasesPage({
   return (
     <>
       <PageHeader title={t("purchases.title")} description={t("purchases.description")}>
+        <Link href="/purchases/scan" className={buttonClass({ variant: "outline" })}>
+          <Camera />
+          {t("billScan.open")}
+        </Link>
         <Link href="/purchases/new" className={buttonClass()}>
           <Plus />
           {t("purchases.new")}

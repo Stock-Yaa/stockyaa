@@ -6,6 +6,7 @@ import products from "./products";
 import inventory from "./inventory";
 import suppliers from "./suppliers";
 import purchases from "./purchases";
+import billScan from "./billScan";
 import pos from "./pos";
 import sales from "./sales";
 import customers from "./customers";
@@ -55,6 +56,7 @@ const messages = {
   inventory,
   suppliers,
   purchases,
+  billScan,
   pos,
   sales,
   customers,

@@ -1,14 +1,17 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { getDb } from "@/db";
+import { getDb, type Tx } from "@/db";
 import {
+  pharmacies,
   products,
   purchaseItems,
+  purchasePhotos,
   purchases,
+  supplierItems,
   suppliers,
   type PurchaseItem,
 } from "@/db/schema";
@@ -17,6 +20,7 @@ import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
 import { branchChanged } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
+import { findEarlierBill, type EarlierBill } from "@/lib/bill-duplicates";
 import { todayInTimezone } from "@/lib/dates";
 import { branchScope, inScope } from "@/lib/branches";
 import { batchDrugInfo, missingBatchDetails } from "@/lib/batch-details";
@@ -61,11 +65,35 @@ function parseJson(value: unknown): unknown {
   }
 }
 
+/** An optional JSON list in a hidden field: absent means empty. */
+const jsonList = <T extends z.ZodType>(item: T, max: number) =>
+  z.preprocess((v) => (v == null || v === "" ? [] : parseJson(v)), z.array(item).max(max));
+
 const purchaseSchema = z.object({
   supplierId: optionalId,
   supplierInvoice: optionalText(100),
   notes: optionalText(),
   receiveNow: checkbox,
+  // Sent by the bill reader (./scan) only.
+  fromBill: checkbox,
+  allowDuplicate: checkbox,
+  newSupplierName: optionalText(200),
+  newSupplierTaxId: optionalText(50),
+  // What the rows cost as billed, before unit costs were rounded.
+  billTotal: z.preprocess((v) => (v === "" ? undefined : v), nonNegativeNumber.optional()),
+  // Bill photos stored when they were read (purchase_photos), in page order.
+  photos: jsonList(requiredId, 20),
+  // Which product each bill item is, as confirmed on screen, for the next bill.
+  itemMatches: jsonList(
+    z.object({
+      itemKey: z.string().min(6).max(210),
+      unitKey: z.string().max(50),
+      name: z.string().min(1).max(300),
+      productId: requiredId,
+      factor: z.number().int().min(1).max(100_000),
+    }),
+    MAX_ITEMS,
+  ),
   items: z.preprocess(
     parseJson,
     z
@@ -86,10 +114,18 @@ const MISSING_KEY = {
   expiryDate: "purchases.expiryRequired",
 } as const;
 
+/** The bill seems to be entered already; rolls the save back. */
+class EarlierBillError extends Error {
+  constructor(readonly earlier: EarlierBill) {
+    super("earlierBill");
+  }
+}
+
 /**
  * Creates a purchase for the current branch with its line items and opens its
  * detail page. With `receiveNow` the items are also added to that branch's
- * stock in the same transaction.
+ * stock in the same transaction. The bill reader also sends the bill's photos,
+ * a supplier to create, and the matches people confirmed.
  */
 export async function createPurchase(formData: FormData): Promise<ActionState> {
   const { user, pharmacy, branch } = await requirePharmacy();
@@ -103,22 +139,30 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
       fieldErrors: fieldErrorsFrom(parsed.error, (m) => t(m as MessageKey)),
     };
   }
-  const { supplierId, supplierInvoice, notes, receiveNow } = parsed.data;
+  const { supplierId: chosenSupplierId, supplierInvoice, notes, receiveNow } = parsed.data;
+  const { fromBill, allowDuplicate, newSupplierName, newSupplierTaxId, billTotal, photos, itemMatches } =
+    parsed.data;
   const items = parsed.data.items.map((item) => ({
     ...item,
     costPrice: round2(item.costPrice),
   }));
-  const total = round2(items.reduce((sum, item) => sum + item.quantity * item.costPrice, 0));
+  let total = round2(items.reduce((sum, item) => sum + item.quantity * item.costPrice, 0));
+  // The bill's own amount, as long as rounding the unit costs explains the difference.
+  if (fromBill && billTotal !== undefined) {
+    const rounding = items.reduce((sum, item) => sum + item.quantity * 0.005 + 0.01, 0.01);
+    if (Math.abs(billTotal - total) <= rounding) total = round2(billTotal);
+  }
   if (total > MAX_MONEY) return { ok: false, message: t("purchases.totalTooLarge") };
 
   const db = await getDb();
+  const today = todayInTimezone(pharmacy.timezone);
 
   let supplierName: string | null = null;
-  if (supplierId) {
+  if (chosenSupplierId) {
     const [supplier] = await db
       .select({ id: suppliers.id, name: suppliers.name })
       .from(suppliers)
-      .where(and(eq(suppliers.id, supplierId), eq(suppliers.pharmacyId, pharmacy.id)))
+      .where(and(eq(suppliers.id, chosenSupplierId), eq(suppliers.pharmacyId, pharmacy.id)))
       .limit(1);
     if (!supplier) {
       return { ok: false, fieldErrors: { supplierId: t("purchases.invalidSupplier") } };
@@ -150,6 +194,9 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
     for (const name of missingBatchDetails(drugInfo.get(item.productId)?.isDrug ?? true, item)) {
       fieldErrors[`items.${index}.${name}`] = t(MISSING_KEY[name]);
     }
+    if (fromBill && item.expiryDate && item.expiryDate < today) {
+      fieldErrors[`items.${index}.expiryDate`] = t("billScan.problemExpired");
+    }
   });
   if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
   // A blank manufacturer falls back to the product's (TMT first).
@@ -157,8 +204,46 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
     item.manufacturer ??= drugInfo.get(item.productId)?.manufacturer ?? null;
   }
 
-  const purchaseId = await db.transaction(async (tx) => {
-    const reference = await nextPurchaseReference(tx, pharmacy.id, todayInTimezone(pharmacy.timezone), branch.id);
+  const save = async (tx: Tx) => {
+    // Bills are saved one at a time, so one saved twice at once, even in two
+    // branches, is caught below.
+    if (fromBill) {
+      await tx
+        .select({ id: pharmacies.id })
+        .from(pharmacies)
+        .where(eq(pharmacies.id, pharmacy.id))
+        .for("no key update");
+    }
+    const reference = await nextPurchaseReference(tx, pharmacy.id, today, branch.id);
+
+    let supplierId = chosenSupplierId;
+    if (!supplierId && newSupplierName) {
+      const [existing] = await tx
+        .select({ id: suppliers.id })
+        .from(suppliers)
+        .where(
+          and(
+            eq(suppliers.pharmacyId, pharmacy.id),
+            sql`lower(${suppliers.name}) = ${newSupplierName.toLowerCase()}`,
+          ),
+        )
+        .limit(1);
+      const [created] = existing
+        ? [existing]
+        : await tx
+            .insert(suppliers)
+            .values({ pharmacyId: pharmacy.id, name: newSupplierName, taxId: newSupplierTaxId })
+            .returning({ id: suppliers.id });
+      supplierId = created.id;
+      supplierName = newSupplierName;
+    }
+
+    // Receiving one bill twice doubles the stock.
+    if (fromBill && !allowDuplicate) {
+      const earlier = await findEarlierBill(tx, pharmacy.id, { supplierId, supplierInvoice, total });
+      if (earlier) throw new EarlierBillError(earlier);
+    }
+
     const [purchase] = await tx
       .insert(purchases)
       .values({
@@ -196,7 +281,7 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
       await writeReceiptEntries(tx, {
         pharmacyId: pharmacy.id,
         branchId: branch.id,
-        day: todayInTimezone(pharmacy.timezone),
+        day: today,
         sourceType: "purchase_item",
         documentId: purchase.id,
         documentNo: supplierInvoice ?? reference,
@@ -204,10 +289,46 @@ export async function createPurchase(formData: FormData): Promise<ActionState> {
         lines: received,
       });
     }
+    // Only this pharmacy's photos that no other purchase has.
+    for (const [page, photoId] of photos.entries()) {
+      await tx
+        .update(purchasePhotos)
+        .set({ purchaseId: purchase.id, page })
+        .where(
+          and(
+            eq(purchasePhotos.id, photoId),
+            eq(purchasePhotos.pharmacyId, pharmacy.id),
+            isNull(purchasePhotos.purchaseId),
+          ),
+        );
+    }
+    // Remember what the supplier calls each product. Products were checked above.
+    for (const { productId, ...match } of supplierId ? itemMatches : []) {
+      if (!availableIds.has(productId)) continue;
+      const values = { ...match, productId, updatedBy: user.id, updatedAt: new Date() };
+      await tx
+        .insert(supplierItems)
+        .values({ pharmacyId: pharmacy.id, supplierId: supplierId!, ...values })
+        .onConflictDoUpdate({
+          target: [supplierItems.supplierId, supplierItems.itemKey, supplierItems.unitKey],
+          set: values,
+        });
+    }
     return purchase.id;
-  });
+  };
+
+  let purchaseId: string;
+  try {
+    purchaseId = await db.transaction(save);
+  } catch (error) {
+    if (!(error instanceof EarlierBillError)) throw error;
+    const { sameInvoice, reference } = error.earlier;
+    const message = t(sameInvoice ? "billScan.duplicate" : "billScan.possibleDuplicate", { reference });
+    return { ok: false, message, fieldErrors: { duplicate: message } };
+  }
 
   revalidatePath("/purchases");
+  if (newSupplierName) revalidatePath("/suppliers");
   redirect(`/purchases/${purchaseId}`);
 }
 

@@ -9,6 +9,7 @@ import { Modal, ModalFooter } from "@/components/ui/modal";
 import { useFormAction } from "@/components/ui/use-form-action";
 import { useT } from "@/i18n/client";
 import { receivePurchase } from "./actions";
+import { PackPhotoButton } from "./scan/pack-photo-button";
 
 type ReceiveLine = {
   id: string;
@@ -22,6 +23,12 @@ type ReceiveLine = {
   isDrug: boolean;
 };
 
+/** Puts a value read from a photo into one of the form's own inputs. */
+function fill(id: string, value: string | null) {
+  const input = document.getElementById(id);
+  if (value && input instanceof HTMLInputElement) input.value = value;
+}
+
 /**
  * "Receive stock" button plus the dialog where the batch number and expiry
  * date of each line are confirmed before the items go into stock.
@@ -29,9 +36,12 @@ type ReceiveLine = {
 export function ReceivePurchaseButton({
   purchaseId,
   lines,
+  canReadPhotos,
 }: {
   purchaseId: string;
   lines: ReceiveLine[];
+  /** The pharmacy has an AI key, so a photo of the pack can fill in its details. */
+  canReadPhotos: boolean;
 }) {
   const t = useT();
   const f = useFormat();
@@ -117,6 +127,16 @@ export function ReceivePurchaseButton({
                       defaultValue={line.manufacturer ?? ""}
                     />
                   </Field>
+                  {canReadPhotos && (
+                    <div className="sm:col-span-3">
+                      <PackPhotoButton
+                        onRead={({ batchNumber, expiryDate }) => {
+                          fill(batchField, batchNumber);
+                          fill(expiryField, expiryDate);
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}

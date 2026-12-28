@@ -1462,6 +1462,67 @@ export const purchaseItems = pgTable(
   (t) => [index("purchase_items_purchase_idx").on(t.purchaseId)],
 );
 
+/**
+ * What a supplier calls one of our products, remembered from bills people have
+ * checked, so the next bill fills itself in. One row per supplier, item and
+ * unit: the same item sold by the box and by the strip has two.
+ */
+export const supplierItems = pgTable(
+  "supplier_items",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id, { onDelete: "cascade" }),
+    // "code:P-1042", or "name:…" when the bill has no product codes (itemKey in lib/bill-match).
+    itemKey: text("item_key").notNull(),
+    // The bill's unit, normalised (unitKey in lib/bill-match); "" when it has none.
+    unitKey: text("unit_key").notNull().default(""),
+    // As last printed on a bill, for people to read.
+    name: text("name").notNull(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    // Our units in one of the supplier's: 20 for a box of 20 strips sold by the strip.
+    factor: integer("factor").notNull().default(1),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("supplier_items_key_idx").on(t.supplierId, t.itemKey, t.unitKey),
+    index("supplier_items_product_idx").on(t.productId),
+  ],
+);
+
+/**
+ * Photos of the supplier's bill a purchase was filled in from, in page order.
+ * A photo is stored when it is read and has no purchase until the bill is
+ * saved; ones that never got a purchase are removed later (lib/bill-photos).
+ */
+export const purchasePhotos = pgTable(
+  "purchase_photos",
+  {
+    id: id(),
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    purchaseId: uuid("purchase_id").references(() => purchases.id, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    page: integer("page").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("purchase_photos_purchase_idx").on(t.purchaseId, t.page),
+    index("purchase_photos_unused_idx")
+      .on(t.pharmacyId, t.createdAt)
+      .where(sql`${t.purchaseId} is null`),
+  ],
+);
+
 export const batches = pgTable(
   "batches",
   {

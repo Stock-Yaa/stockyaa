@@ -41,6 +41,9 @@ export function ProductFormButton({
   legal = null,
   canEditClass,
   today,
+  label,
+  defaults,
+  onCreated,
 }: {
   product?: Product;
   categories: CategoryOption[];
@@ -54,6 +57,12 @@ export function ProductFormButton({
   canEditClass: boolean;
   /** Today in the pharmacy's time zone. */
   today: string;
+  /** Text of the button that adds a product. */
+  label?: string;
+  /** What is already known about a new product, e.g. from a supplier's bill. */
+  defaults?: { name?: string; barcode?: string | null };
+  /** Called with the id of a product just added. */
+  onCreated?: (productId: string) => void;
 }) {
   const t = useT();
   const router = useRouter();
@@ -77,6 +86,11 @@ export function ProductFormButton({
         setUploading(false);
         router.refresh();
       }
+      if (!product && result.id && onCreated) {
+        // Another page's product list does not reload by itself.
+        router.refresh();
+        onCreated(result.id);
+      }
       close();
     },
   });
@@ -95,7 +109,7 @@ export function ProductFormButton({
       ) : (
         <Button onClick={() => setOpen(true)}>
           <Plus />
-          {t("products.add")}
+          {label ?? t("products.add")}
         </Button>
       )}
 
@@ -120,7 +134,7 @@ export function ProductFormButton({
             required
             className="sm:col-span-2"
           >
-            <Input id="name" name="name" defaultValue={product?.name} required autoFocus />
+            <Input id="name" name="name" defaultValue={product?.name ?? defaults?.name} required autoFocus />
           </Field>
           <TmtPicker
             initial={tmt ?? (product?.tpuId ? unknownTmt(product.tpuId) : null)}
@@ -183,7 +197,7 @@ export function ProductFormButton({
             />
           </Field>
           <Field label={t("products.barcode")} htmlFor="barcode" error={errors.barcode}>
-            <Input id="barcode" name="barcode" defaultValue={product?.barcode ?? ""} />
+            <Input id="barcode" name="barcode" defaultValue={product?.barcode ?? defaults?.barcode ?? ""} />
           </Field>
           <PriceFields product={product} errors={errors} />
           <Field

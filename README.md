@@ -36,7 +36,7 @@ These apply to everything that is added to the project.
 | Customers | `/customers` | Customer list and purchase history |
 | Products | `/products` | Medicines and categories, prices, reorder levels, prescription flag |
 | Stock | `/inventory` | Batches, expiry dates, low stock, adjustments, movement history |
-| Purchases | `/purchases` | Purchase orders, receiving stock into batches |
+| Purchases | `/purchases` | Purchase orders, receiving stock into batches, filling a purchase in from photos of the supplier's bill (`/purchases/scan`) |
 | Suppliers | `/suppliers` | Supplier directory |
 | Reports | `/reports` | Revenue, profit, best sellers, payment methods, stock value, CSV export |
 | Subscription | `/subscription` | Current plan, status and end date |
