@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useT } from "@/i18n/client";
 import { DAY_MINUTES, formatClock, hoursText, plusDays, weekdayOf, type Span } from "@/lib/roster";
+import { scheduleBreak } from "@/lib/schedule";
 import { isEmptyDay, issueText, laneLayout, PAINTED, paint, problemText, spanText, type CalendarDay, type CalendarShift } from "@/lib/roster-calendar";
 import { DAY_SHORT, KIND_LABEL, LEAVE_LABEL, WEEKDAY_LABEL } from "@/lib/staff-labels";
 import { cn } from "@/lib/utils";
@@ -40,7 +41,6 @@ export function RosterCalendar({
   people,
   checks = [],
   shared,
-  breakRule,
 }: {
   mode: "week" | "month";
   days: CalendarDay[];
@@ -48,8 +48,6 @@ export function RosterCalendar({
   people: CalendarPerson[];
   checks?: CheckItem[];
   shared?: Shared;
-  /** The unpaid break of a shift made from a gap longer than this. */
-  breakRule?: { afterMinutes: number; minutes: number };
 }) {
   const t = useT();
   const f = useFormat();
@@ -96,7 +94,7 @@ export function RosterCalendar({
           ? {
               startsAt: formatClock(span.start),
               endsAt: formatClock(span.end),
-              breakMinutes: breakRule && span.end - span.start > breakRule.afterMinutes ? breakRule.minutes : 0,
+              breakMinutes: scheduleBreak(span, shared.breakRule),
             }
           : {}),
       }),

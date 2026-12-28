@@ -16,6 +16,7 @@ const staffSettings = {
   normalHoursWeek: "Normal hours a week",
   breakAfterHours: "Unpaid break after",
   breakMinutes: "Break length",
+  breakMinutesHint: "0 = breaks are paid as working time and nothing is taken off.",
   hourlyRateDays: "Hourly rate: monthly salary ÷ days",
   hourlyRateDaysHint: "Hourly rate = salary ÷ these days ÷ normal hours a day.",
   graceMinutes: "Grace period",

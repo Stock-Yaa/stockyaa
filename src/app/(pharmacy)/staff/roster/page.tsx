@@ -174,6 +174,7 @@ export default async function RosterPage({
     holidays: [...view.holidays.keys()],
     rates: rules,
     normalDayMinutes: Math.round(rules.normalHoursDay * 60),
+    breakRule: { breakMinutes: rules.breakMinutes, breakAfterMinutes: rules.breakAfterHours * 60 },
   };
   const working = view.rows.filter((row) => row.shifts.size > 0);
 
@@ -220,7 +221,6 @@ export default async function RosterPage({
           }))}
           checks={view.checks}
           shared={shared}
-          breakRule={{ afterMinutes: rules.breakAfterHours * 60, minutes: rules.breakMinutes }}
         />
       )}
 

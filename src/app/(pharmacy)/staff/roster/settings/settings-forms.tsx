@@ -154,7 +154,8 @@ export function SpecialDateForm() {
   );
 }
 
-export function TemplateForm() {
+/** `breakMinutes`: payroll's unpaid break, which a new template starts with. */
+export function TemplateForm({ breakMinutes }: { breakMinutes: number }) {
   const t = useT();
   const [round, setRound] = useState(0);
   const { onSubmit, pending, errors } = useFormAction(saveTemplate, { onSuccess: () => setRound((r) => r + 1) });
@@ -170,7 +171,7 @@ export function TemplateForm() {
         <Input id="template-end" name="endsAt" type="time" defaultValue="18:00" required />
       </Field>
       <Field label={t("roster.breakMinutes")} htmlFor="template-break" error={errors.breakMinutes}>
-        <Input id="template-break" name="breakMinutes" type="number" min={0} step={5} defaultValue={60} />
+        <Input id="template-break" name="breakMinutes" type="number" min={0} step={5} defaultValue={breakMinutes} />
       </Field>
       <Button type="submit" variant="outline" disabled={pending}>
         <Plus />

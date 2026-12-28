@@ -20,7 +20,13 @@ const WORK: NumberField[] = [
   { name: "normalHoursDay", label: "staffSettings.normalHoursDay", step: "0.5", suffix: "staffSettings.hours" },
   { name: "normalHoursWeek", label: "staffSettings.normalHoursWeek", step: "0.5", suffix: "staffSettings.hours" },
   { name: "breakAfterHours", label: "staffSettings.breakAfterHours", step: "0.5", suffix: "staffSettings.hours" },
-  { name: "breakMinutes", label: "staffSettings.breakMinutes", step: "1", suffix: "staffSettings.minutes" },
+  {
+    name: "breakMinutes",
+    label: "staffSettings.breakMinutes",
+    hint: "staffSettings.breakMinutesHint",
+    step: "1",
+    suffix: "staffSettings.minutes",
+  },
   {
     name: "hourlyRateDays",
     label: "staffSettings.hourlyRateDays",

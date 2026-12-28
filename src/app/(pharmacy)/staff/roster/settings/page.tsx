@@ -41,7 +41,7 @@ export default async function RosterSettingsPage() {
     .from(openingHourDates)
     .where(and(eq(openingHourDates.pharmacyId, pharmacy.id), eq(openingHourDates.branchId, branch.id), gte(openingHourDates.day, today)))
     .orderBy(asc(openingHourDates.day));
-  const { normalHoursDay } = await getPayrollRules(db, pharmacy.id);
+  const { normalHoursDay, breakMinutes } = await getPayrollRules(db, pharmacy.id);
   const hours: WeekHours = Object.fromEntries([...setup.weekly.entries()]);
 
   return (
@@ -84,7 +84,7 @@ export default async function RosterSettingsPage() {
               ))}
             </ul>
           )}
-          <TemplateForm />
+          <TemplateForm breakMinutes={breakMinutes} />
         </Card>
 
         <Card className="scroll-mt-20 p-5 xl:col-span-2" id="schedule">

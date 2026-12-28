@@ -26,6 +26,12 @@ describe("paid minutes and the break rule", () => {
   it("follows a changed break setting", () => {
     assert.equal(paidMinutes(9 * 60, null, { breakAfterHours: 4, breakMinutes: 45 }), 9 * 60 - 45);
   });
+  it("pays all 13 h of 08:00–21:00 when breaks are paid (setting 0), unless a real break is entered", () => {
+    const paid = { ...rules, breakMinutes: 0 };
+    assert.equal(paidMinutes(13 * 60, null, paid), 13 * 60);
+    assert.equal(paidMinutes(13 * 60, null, rules), 12 * 60);
+    assert.equal(paidMinutes(13 * 60, 60, paid), 12 * 60);
+  });
   it("pays a shift that crosses midnight: 20:00–06:00 = 9 h", () => {
     const clockIn = zonedDateTime("2026-12-11T20:00", "Asia/Bangkok")!;
     const clockOut = zonedDateTime("2026-12-12T06:00", "Asia/Bangkok")!;

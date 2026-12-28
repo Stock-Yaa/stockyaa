@@ -18,6 +18,7 @@ const staffSettings: typeof en = {
   normalHoursWeek: "ชั่วโมงทำงานปกติต่อสัปดาห์",
   breakAfterHours: "พักโดยไม่รับค่าจ้างเมื่อทำงานเกิน",
   breakMinutes: "เวลาพัก",
+  breakMinutesHint: "0 = เวลาพักนับเป็นเวลาทำงานและได้ค่าจ้าง ไม่มีการหักเวลา",
   hourlyRateDays: "ค่าจ้างรายชั่วโมง: เงินเดือน ÷ จำนวนวัน",
   hourlyRateDaysHint: "ค่าจ้างรายชั่วโมง = เงินเดือน ÷ จำนวนวันนี้ ÷ ชั่วโมงทำงานปกติต่อวัน",
   graceMinutes: "เวลาผ่อนผัน",

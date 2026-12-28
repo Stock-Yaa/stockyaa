@@ -11,7 +11,8 @@ import { useFormAction } from "@/components/ui/use-form-action";
 import { ROSTER_KINDS, type RosterKind } from "@/db/schema";
 import { useT } from "@/i18n/client";
 import { KIND_LABEL } from "@/lib/staff-labels";
-import { capMinutes, classifyShift, extraCost, rowOn, weekdayOf, type OtRow, type RateRules } from "@/lib/roster";
+import { capMinutes, classifyShift, clockSpan, extraCost, rowOn, weekdayOf, type OtRow, type RateRules } from "@/lib/roster";
+import { scheduleBreak, type ScheduleRules } from "@/lib/schedule";
 import { round2 } from "@/lib/utils";
 import { copyLastWeek, deleteShift, saveShift } from "./actions";
 
@@ -45,17 +46,22 @@ export type Shared = {
   holidays: string[];
   rates: RateRules;
   normalDayMinutes: number;
+  /** Payroll's unpaid break: what a new shift starts with. */
+  breakRule: Pick<ScheduleRules, "breakMinutes" | "breakAfterMinutes">;
 };
 
 /** The values a new shift starts with. */
 export function newShift(shared: Shared, preset: Partial<ShiftValues>): ShiftValues {
   const template = shared.templates[0];
+  const startsAt = template?.startsAt ?? "09:00";
+  const endsAt = template?.endsAt ?? "18:00";
+  const span = clockSpan(startsAt, endsAt);
   return {
     person: "",
     day: "",
-    startsAt: template?.startsAt ?? "09:00",
-    endsAt: template?.endsAt ?? "18:00",
-    breakMinutes: template?.breakMinutes ?? 60,
+    startsAt,
+    endsAt,
+    breakMinutes: template?.breakMinutes ?? (span ? scheduleBreak(span, shared.breakRule) : 0),
     kind: "normal",
     note: null,
     ...preset,
