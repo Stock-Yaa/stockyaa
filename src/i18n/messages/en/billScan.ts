@@ -10,8 +10,8 @@ const billScan = {
   choosePhotos: "Choose photos",
   page: "Page {number}",
   reading: "Reading…",
-  readRows: "{count} items read",
-  readRowsOne: "1 item read",
+  readRows: "{count} rows read",
+  readRowsOne: "1 row read",
   retry: "Try again",
   removePhoto: "Remove photo",
   check: "Check the items",
@@ -27,6 +27,8 @@ const billScan = {
 
   noKey: "No OpenAI API key is saved for this pharmacy.",
   noCredit: "The pharmacy's OpenAI account has no credit left. Add credit on OpenAI's billing page, then try again.",
+  spendLimit:
+    "The monthly spending limit for this OpenAI key has been reached. Raise the limit in OpenAI's settings, or wait until next month.",
   tooBusy: "OpenAI is getting too many requests from this account. Wait a minute, then try again.",
   unreachable: "Could not read the photo. Check the internet connection and try again.",
   readFailed: "The photo could not be read. Take it again closer, flat and in good light.",
@@ -51,6 +53,8 @@ const billScan = {
   totalUnknown: "No total was found on the bill. The items add up to {lines}; compare it with the paper.",
 
   items: "Items",
+  freeRowsJoined: "{count} free rows were joined to their paid products.",
+  freeRowsJoinedOne: "1 free row was joined to its paid product.",
   showAll: "All ({count})",
   showOpen: "To check ({count})",
   allChecked: "Every item is checked.",

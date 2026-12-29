@@ -23,6 +23,7 @@ export type VisionError =
   | "keyUnreadable"
   | "keyRejected"
   | "noCredit"
+  | "spendLimit"
   | "tooBusy"
   | "unreachable"
   | "failed";
@@ -94,9 +95,10 @@ export async function readPhoto<T>(
         detail = "high";
         continue;
       }
-      // Several pages at once can pass the requests-per-minute limit; an empty account cannot wait it out.
+      // Several pages at once can pass the requests-per-minute limit; an empty account or a reached monthly limit cannot wait it out.
+      const spendLimit = /(spend|usage)_limit_exceeded/.test(problem);
       const noCredit = /insufficient_quota|credit_balance_exhausted/.test(problem);
-      if (response.status === 429 && !waited && !noCredit) {
+      if (response.status === 429 && !waited && !noCredit && !spendLimit) {
         waited = true;
         const seconds = Number(response.headers.get("retry-after")) || 3;
         await new Promise((resolve) => setTimeout(resolve, Math.min(seconds * 1000, MAX_RATE_LIMIT_WAIT_MS)));
@@ -104,7 +106,9 @@ export async function readPhoto<T>(
       }
       console.error("OpenAI", response.status, problem);
       if (response.status === 401 || response.status === 403) return { ok: false, error: "keyRejected" };
-      if (response.status === 429) return { ok: false, error: noCredit ? "noCredit" : "tooBusy" };
+      if (response.status === 429) {
+        return { ok: false, error: spendLimit ? "spendLimit" : noCredit ? "noCredit" : "tooBusy" };
+      }
       return { ok: false, error: "failed" };
     }
   } catch (error) {

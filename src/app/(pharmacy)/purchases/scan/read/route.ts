@@ -35,6 +35,7 @@ const ERROR_KEYS: Record<VisionError, MessageKey> = {
   keyUnreadable: "aiSettings.keyUnreadable",
   keyRejected: "aiSettings.testUnauthorized",
   noCredit: "billScan.noCredit",
+  spendLimit: "billScan.spendLimit",
   tooBusy: "billScan.tooBusy",
   unreachable: "billScan.unreachable",
   failed: "billScan.readFailed",

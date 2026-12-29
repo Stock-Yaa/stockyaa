@@ -159,6 +159,7 @@ export function BillReview({
   // A product just added is not in the list yet: treat it as a drug until it is.
   const problemsOf = (line: ReviewLine, receiving: boolean) =>
     lineProblems(line, byId.get(line.productId)?.isDrug ?? true, receiving, today);
+  const freeRows = lines.filter((line) => line.read.gift).length;
   const open = lines.filter((line) => problemsOf(line, true).length > 0);
   const shown = listed ? lines.filter((line) => listed.includes(line.key) || open.includes(line)) : lines;
   const items = itemsOf(lines, totals.costRate);
@@ -364,6 +365,10 @@ export function BillReview({
           </Button>
         </div>
       </div>
+
+      {freeRows > 0 && (
+        <p className="text-sm text-muted-foreground">{t("billScan.freeRowsJoined", { count: freeRows })}</p>
+      )}
 
       {shown.length === 0 && <Notice ok>{t("billScan.allChecked")}</Notice>}
       <ol className="space-y-3">

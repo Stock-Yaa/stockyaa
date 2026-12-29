@@ -11,8 +11,8 @@ const billScan: typeof en = {
   choosePhotos: "เลือกรูป",
   page: "หน้า {number}",
   reading: "กำลังอ่าน…",
-  readRows: "อ่านได้ {count} รายการ",
-  readRowsOne: "อ่านได้ 1 รายการ",
+  readRows: "อ่านได้ {count} แถว",
+  readRowsOne: "อ่านได้ 1 แถว",
   retry: "ลองอีกครั้ง",
   removePhoto: "ลบรูป",
   check: "ตรวจสอบรายการ",
@@ -28,6 +28,8 @@ const billScan: typeof en = {
 
   noKey: "ร้านนี้ยังไม่ได้บันทึก OpenAI API key",
   noCredit: "บัญชี OpenAI ของร้านไม่มีเครดิตเหลือ กรุณาเติมเครดิตที่หน้า Billing ของ OpenAI แล้วลองใหม่",
+  spendLimit:
+    "OpenAI key นี้ใช้ครบวงเงินรายเดือนแล้ว กรุณาเพิ่มวงเงินในหน้าตั้งค่าของ OpenAI หรือรอถึงเดือนหน้า",
   tooBusy: "บัญชีนี้ส่งคำขอไปที่ OpenAI มากเกินไป กรุณารอ 1 นาทีแล้วลองใหม่",
   unreachable: "อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง",
   readFailed: "อ่านรูปนี้ไม่ได้ กรุณาถ่ายใหม่ให้ใกล้ขึ้น เรียบ และแสงสว่างพอ",
@@ -51,6 +53,8 @@ const billScan: typeof en = {
   totalUnknown: "ไม่พบยอดรวมในบิล รายการรวมได้ {lines} กรุณาเทียบกับบิลจริง",
 
   items: "รายการสินค้า",
+  freeRowsJoined: "รวมแถวของแถม {count} แถวเข้ากับสินค้าที่ซื้อแล้ว",
+  freeRowsJoinedOne: "รวมแถวของแถม 1 แถวเข้ากับสินค้าที่ซื้อแล้ว",
   showAll: "ทั้งหมด ({count})",
   showOpen: "ต้องตรวจสอบ ({count})",
   allChecked: "ตรวจสอบครบทุกรายการแล้ว",
