@@ -7,7 +7,7 @@ export function Logo({ className }: { className?: string }) {
       <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
         <Pill className="size-4.5" />
       </span>
-      <span className="text-lg font-semibold tracking-tight">Stockyaa</span>
+      <span className="text-lg font-semibold tracking-tight">StockYaa</span>
     </span>
   );
 }

@@ -27,7 +27,7 @@ const notifications: typeof en = {
   expiringTitle: "ใกล้หมดอายุ: {name}",
   expiringBody: "ล็อต {batch} จะหมดอายุวันที่ {date} มีในสต็อก {quantity} {unit}",
   subscriptionEndedTitle: "การสมัครสมาชิกสิ้นสุดแล้ว",
-  subscriptionEndedBody: "การสมัครสมาชิกของคุณสิ้นสุดเมื่อ {date} ต่ออายุเพื่อใช้งาน Stockyaa ต่อ",
+  subscriptionEndedBody: "การสมัครสมาชิกของคุณสิ้นสุดเมื่อ {date} ต่ออายุเพื่อใช้งาน StockYaa ต่อ",
   subscriptionEndingTitle: "การสมัครสมาชิกใกล้สิ้นสุด",
   subscriptionEndingBody: "การสมัครสมาชิกของคุณจะสิ้นสุดวันที่ {date} ต่ออายุเพื่อไม่ให้การใช้งานหยุดชะงัก",
   cashReviewTitle: "ลิ้นชักเก็บเงินรอตรวจสอบ",

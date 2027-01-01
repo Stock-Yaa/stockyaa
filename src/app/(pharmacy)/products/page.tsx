@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ilike, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, count, eq, gt, ilike, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { Archive, ArchiveRestore, Pill, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/card";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -6,13 +6,15 @@ import { FilterSelect, Pagination, SearchInput } from "@/components/ui/list-cont
 import { EmptyState, PageHeader, Toolbar } from "@/components/ui/page";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { getDb } from "@/db";
-import { LEGAL_CLASSES, categories, products, type LegalClass } from "@/db/schema";
+import { LEGAL_CLASSES, categories, products, shelfTagPrints, type LegalClass } from "@/db/schema";
 import Link from "next/link";
 import { buttonClass } from "@/components/ui/button";
 import { classHistories, countUnclassified, productFlags } from "@/lib/legal-class";
 import { LEGAL_CLASS_LABEL, LEGAL_CLASS_TONE } from "@/lib/legal-class-labels";
-import { BulkClassBar, BulkClassCheckbox, BulkClassSelectAll } from "./bulk-class";
+import { BulkClassButton } from "./bulk-class";
+import { ShelfTagsLink, TickAll, TickCount, TickProduct } from "./tick-products";
 import { getT } from "@/i18n/server";
+import { isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { branchScope } from "@/lib/branches";
 import { getFormat } from "@/lib/format-server";
@@ -49,7 +51,7 @@ export default async function ProductsPage({
   const page = parsePage(pageParam);
   const db = await getDb();
 
-  const [categoryRows, stock, unclassified] = await Promise.all([
+  const [categoryRows, stock, unclassified, changedTags] = await Promise.all([
     db
       .select({
         id: categories.id,
@@ -67,6 +69,20 @@ export default async function ProductsPage({
     // Products are pharmacy-wide; the stock column is the current branch.
     getSellableStock(db, branchScope(branch), today),
     countUnclassified(db, pharmacy.id),
+    // Shelf tags in this branch that show another price than today's.
+    db
+      .select({ count: count() })
+      .from(shelfTagPrints)
+      .innerJoin(products, and(eq(products.id, shelfTagPrints.productId), eq(products.pharmacyId, pharmacy.id)))
+      .where(
+        and(
+          eq(shelfTagPrints.pharmacyId, pharmacy.id),
+          eq(shelfTagPrints.branchId, branch.id),
+          eq(products.isActive, true),
+          gt(products.salePrice, 0),
+          ne(products.salePrice, shelfTagPrints.price),
+        ),
+      ),
   ]);
   const categoryOptions = categoryRows.map(({ id, name }) => ({ id, name }));
 
@@ -165,7 +181,9 @@ export default async function ProductsPage({
         <Link href="/products/sale-limits" className={buttonClass({ variant: "outline" })}>
           {t("saleLimits.link")}
         </Link>
-        {isAdmin && rows.length > 0 && <BulkClassBar today={today} />}
+        <TickCount />
+        <ShelfTagsLink changed={changedTags[0].count} />
+        {isAdmin && rows.length > 0 && <BulkClassButton today={today} />}
       </Toolbar>
 
       {rows.length === 0 ? (
@@ -179,11 +197,9 @@ export default async function ProductsPage({
           <Table>
             <THead>
               <tr>
-                {isAdmin && (
-                  <TH className="w-10">
-                    <BulkClassSelectAll />
-                  </TH>
-                )}
+                <TH className="w-10">
+                  <TickAll productIds={pageIds} />
+                </TH>
                 <TH>{t("products.product")}</TH>
                 <TH>{t("products.category")}</TH>
                 <TH className="text-right">{t("products.salePrice")}</TH>
@@ -200,14 +216,9 @@ export default async function ProductsPage({
                 const sellable = stock.get(product.id) ?? 0;
                 return (
                   <TR key={product.id}>
-                    {isAdmin && (
-                      <TD>
-                        <BulkClassCheckbox
-                          productId={product.id}
-                          label={t("legalClass.select", { name: product.name })}
-                        />
-                      </TD>
-                    )}
+                    <TD>
+                      <TickProduct productId={product.id} label={t("legalClass.select", { name: product.name })} />
+                    </TD>
                     <TD>
                       <div className="flex items-center gap-3">
                         <ProductThumb photoId={photos.get(product.id)?.[0]?.id ?? null} label={t("products.noPhoto")} />
@@ -284,6 +295,7 @@ export default async function ProductsPage({
                             hasTmt: product.tpuId !== null,
                           }}
                           canEditClass={isAdmin}
+                          canEditPrices={isManager(user)}
                           today={today}
                         />
                         {product.isActive ? (

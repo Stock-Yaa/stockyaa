@@ -26,7 +26,7 @@ const notifications = {
   expiringTitle: "Expiring soon: {name}",
   expiringBody: "Batch {batch} expires on {date}, with {quantity} {unit} in stock.",
   subscriptionEndedTitle: "Subscription ended",
-  subscriptionEndedBody: "Your subscription ended on {date}. Renew to keep using Stockyaa.",
+  subscriptionEndedBody: "Your subscription ended on {date}. Renew to keep using StockYaa.",
   subscriptionEndingTitle: "Subscription ending soon",
   subscriptionEndingBody: "Your subscription ends on {date}. Renew so you don't lose access.",
   cashReviewTitle: "Cash drawer needs review",

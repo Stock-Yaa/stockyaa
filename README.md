@@ -1,4 +1,4 @@
-# Stockyaa
+# StockYaa
 
 Pharmacy management software sold as a service to many pharmacies.
 

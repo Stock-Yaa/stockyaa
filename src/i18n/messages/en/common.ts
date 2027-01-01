@@ -1,5 +1,5 @@
 const common = {
-  appName: "Stockyaa",
+  appName: "StockYaa",
   tagline: "Pharmacy management, simplified",
   save: "Save",
   saveChanges: "Save changes",

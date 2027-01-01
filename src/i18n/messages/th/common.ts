@@ -1,7 +1,7 @@
 import type en from "../en/common";
 
 const common: typeof en = {
-  appName: "Stockyaa",
+  appName: "StockYaa",
   tagline: "จัดการร้านขายยาได้ง่ายกว่าเดิม",
   save: "บันทึก",
   saveChanges: "บันทึกการเปลี่ยนแปลง",

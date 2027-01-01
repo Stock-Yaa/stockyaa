@@ -275,6 +275,9 @@ export const pharmacies = pgTable("pharmacies", {
   labelLogo: text("label_logo"),
   // The label template chosen by default; the pharmacist can change it per label.
   labelTemplate: text("label_template", { enum: LABEL_TEMPLATES }).notNull().default("standard"),
+  // Shelf price tags: their own size, apart from the dispensing label.
+  shelfTagWidthMm: integer("shelf_tag_width_mm").notNull().default(50),
+  shelfTagHeightMm: integer("shelf_tag_height_mm").notNull().default(30),
   // Dosage form words that make a form "liquid" for the regulatory flags
   // (matched case-insensitively as part of the TMT dosage form).
   liquidDosageForms: text("liquid_dosage_forms")
@@ -1334,6 +1337,32 @@ export const products = pgTable(
     index("products_pharmacy_name_idx").on(t.pharmacyId, t.name),
     index("products_pharmacy_barcode_idx").on(t.pharmacyId, t.barcode),
     index("products_pharmacy_class_idx").on(t.pharmacyId, t.legalClass),
+  ],
+);
+
+/**
+ * The last shelf price tag printed for a product in each branch, with the
+ * price that is on it: a product whose price differs needs a new tag there.
+ */
+export const shelfTagPrints = pgTable(
+  "shelf_tag_prints",
+  {
+    pharmacyId: uuid("pharmacy_id")
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    price: money("price").notNull(),
+    printedAt: timestamp("printed_at", { withTimezone: true }).notNull().defaultNow(),
+    printedBy: uuid("printed_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.branchId, t.productId] }),
+    index("shelf_tag_prints_product_idx").on(t.productId),
   ],
 );
 

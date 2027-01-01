@@ -1,7 +1,7 @@
 const modules = {
   // Pages for modules that are planned but not built yet
   comingSoon: "Coming soon",
-  comingSoonHint: "This part of Stockyaa is planned and not available yet.",
+  comingSoonHint: "This part of StockYaa is planned and not available yet.",
   backToDashboard: "Back to dashboard",
   bulkImport:
     "Import products and opening stock from a CSV or Excel file, with a preview and an error report before anything is saved.",

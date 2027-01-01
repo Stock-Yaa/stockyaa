@@ -246,6 +246,13 @@
       "when": 1798317087862,
       "tag": "0034_bill_reader",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798795415371,
+      "tag": "0035_shelf_tags",
+      "breakpoints": true
     }
   ]
 }

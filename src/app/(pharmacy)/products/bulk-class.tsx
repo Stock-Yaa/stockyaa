@@ -1,7 +1,7 @@
 "use client";
 
 import { Scale } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/form";
 import { Modal, ModalFooter } from "@/components/ui/modal";
@@ -10,88 +10,27 @@ import { LEGAL_CLASSES } from "@/db/schema";
 import { useT } from "@/i18n/client";
 import { LEGAL_CLASS_LABEL } from "@/lib/legal-class-labels";
 import { bulkSetLegalClass } from "./actions";
+import { useTickedProducts } from "./selection";
 
-/*
- * Bulk "set legal class" on the Products page (admins). Each row has a
- * checkbox marked data-bulk-class; the bar reads the ticked ones when opened.
- */
-
-const SELECTOR = "input[data-bulk-class]";
-
-function boxes(): HTMLInputElement[] {
-  return [...document.querySelectorAll<HTMLInputElement>(SELECTOR)];
-}
-
-/** The row checkbox. */
-export function BulkClassCheckbox({ productId, label }: { productId: string; label: string }) {
-  return (
-    <input
-      type="checkbox"
-      data-bulk-class=""
-      value={productId}
-      aria-label={label}
-      className="size-4 accent-primary"
-    />
-  );
-}
-
-/** The header checkbox: ticks or clears every row on the page. */
-export function BulkClassSelectAll() {
+/** "Set legal class" for the ticked products (Products page, admins) and its dialog. */
+export function BulkClassButton({ today }: { today: string }) {
   const t = useT();
-  return (
-    <input
-      type="checkbox"
-      aria-label={t("legalClass.selectAll")}
-      className="size-4 accent-primary"
-      onChange={(event) => {
-        for (const box of boxes()) {
-          box.checked = event.target.checked;
-          box.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-      }}
-    />
-  );
-}
-
-/** "N selected · Set legal class" and its dialog. */
-export function BulkClassBar({ today }: { today: string }) {
-  const t = useT();
-  const [count, setCount] = useState(0);
+  const { ticked, clear } = useTickedProducts();
   const [selected, setSelected] = useState<string[] | null>(null);
-
-  useEffect(() => {
-    const onChange = (event: Event) => {
-      if ((event.target as Element | null)?.matches?.(SELECTOR)) {
-        setCount(boxes().filter((box) => box.checked).length);
-      }
-    };
-    document.addEventListener("change", onChange);
-    return () => document.removeEventListener("change", onChange);
-  }, []);
 
   const { onSubmit, pending, errors } = useFormAction(bulkSetLegalClass, {
     onSuccess: () => {
-      for (const box of boxes()) box.checked = false;
-      setCount(0);
+      clear();
       setSelected(null);
     },
   });
 
   return (
     <>
-      <div className="flex items-center gap-2">
-        {count > 0 && (
-          <span className="text-sm text-muted-foreground tabular-nums">{t("legalClass.selected", { count })}</span>
-        )}
-        <Button
-          variant="outline"
-          disabled={count === 0}
-          onClick={() => setSelected(boxes().filter((box) => box.checked).map((box) => box.value))}
-        >
-          <Scale />
-          {t("legalClass.bulkButton")}
-        </Button>
-      </div>
+      <Button variant="outline" disabled={ticked.size === 0} onClick={() => setSelected([...ticked])}>
+        <Scale />
+        {t("legalClass.bulkButton")}
+      </Button>
 
       <Modal
         open={selected !== null}

@@ -2,7 +2,7 @@ import type en from "../en/modules";
 
 const modules: typeof en = {
   comingSoon: "เร็ว ๆ นี้",
-  comingSoonHint: "ส่วนนี้ของ Stockyaa อยู่ในแผนพัฒนาและยังไม่เปิดใช้งาน",
+  comingSoonHint: "ส่วนนี้ของ StockYaa อยู่ในแผนพัฒนาและยังไม่เปิดใช้งาน",
   backToDashboard: "กลับไปที่แดชบอร์ด",
   bulkImport:
     "นำเข้าสินค้าและสต็อกตั้งต้นจากไฟล์ CSV หรือ Excel พร้อมตัวอย่างและรายงานข้อผิดพลาดก่อนบันทึก",

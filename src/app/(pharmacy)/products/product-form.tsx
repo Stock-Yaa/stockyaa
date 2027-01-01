@@ -40,6 +40,7 @@ export function ProductFormButton({
   tmt = null,
   legal = null,
   canEditClass,
+  canEditPrices = false,
   today,
   label,
   defaults,
@@ -55,6 +56,8 @@ export function ProductFormButton({
   legal?: LegalClassInfo | null;
   /** Only an admin sets the legal class. */
   canEditClass: boolean;
+  /** Admins and managers change the prices of a saved product; anyone prices a new one. */
+  canEditPrices?: boolean;
   /** Today in the pharmacy's time zone. */
   today: string;
   /** Text of the button that adds a product. */
@@ -199,7 +202,7 @@ export function ProductFormButton({
           <Field label={t("products.barcode")} htmlFor="barcode" error={errors.barcode}>
             <Input id="barcode" name="barcode" defaultValue={product?.barcode ?? defaults?.barcode ?? ""} />
           </Field>
-          <PriceFields product={product} errors={errors} />
+          <PriceFields product={product} errors={errors} locked={Boolean(product) && !canEditPrices} />
           <Field
             label={t("products.costPriceWithCurrency", { currency })}
             htmlFor="costPrice"

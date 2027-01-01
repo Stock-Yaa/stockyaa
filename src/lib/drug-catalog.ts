@@ -13,7 +13,7 @@ const TIMEOUT_MS = 8000;
 const FETCH_LIMIT = 100;
 export const RESULT_LIMIT = 30;
 
-/** A catalogue product mapped onto Stockyaa's product fields. */
+/** A catalogue product mapped onto StockYaa's product fields. */
 export type CatalogDrug = {
   key: string;
   name: string;

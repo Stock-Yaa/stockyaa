@@ -16,7 +16,7 @@ const appFont = IBM_Plex_Sans_Thai({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Stockyaa", template: "%s · Stockyaa" },
+  title: { default: "StockYaa", template: "%s · StockYaa" },
   description: "Multi-tenant pharmacy management: stock, purchases, sales and reports.",
 };
 

@@ -1,8 +1,8 @@
-# Stockyaa: Product Plan
+# StockYaa: Product Plan
 
-Stockyaa is pharmacy management software sold as a monthly or yearly subscription to many pharmacies (multi-tenant SaaS). It is modelled on [PharmacyNext](https://codecanyon.net/item/pharmacynext-modern-pharmacy-pos-management-system/57668356) and aimed first at the Thai market.
+StockYaa is pharmacy management software sold as a monthly or yearly subscription to many pharmacies (multi-tenant SaaS). It is modelled on [PharmacyNext](https://codecanyon.net/item/pharmacynext-modern-pharmacy-pos-management-system/57668356) and aimed first at the Thai market.
 
-**In short:** we run the platform as the **super admin**. We add pharmacies and each one pays a subscription through **Stripe**. Each pharmacy's own admin then runs the whole pharmacy in Stockyaa: products, stock with batch and expiry tracking, purchases from suppliers, point of sale, customers and reports. When a pharmacy stops paying, its access ends automatically at the end of the period it paid for.
+**In short:** we run the platform as the **super admin**. We add pharmacies and each one pays a subscription through **Stripe**. Each pharmacy's own admin then runs the whole pharmacy in StockYaa: products, stock with batch and expiry tracking, purchases from suppliers, point of sale, customers and reports. When a pharmacy stops paying, its access ends automatically at the end of the period it paid for.
 
 Contents:
 

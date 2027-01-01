@@ -9,6 +9,7 @@ import { getDb } from "@/db";
 import { NUMBER_SERIES, branchCodeOf, counterScope, getCounter, seriesFormat } from "@/lib/numbering";
 import { createTranslator, getMessages } from "@/i18n/messages";
 import { stickerWords } from "@/lib/label-layout";
+import { perUnitLines } from "@/lib/units";
 import { now } from "@/lib/time";
 import { CashRulesForm } from "./cash-rules-form";
 import { LabelSettingsForm } from "./label-settings-form";
@@ -16,6 +17,7 @@ import { sampleLabel } from "./label-sample";
 import { InvoiceFormatForm } from "./invoice-format-form";
 import { LiquidFormsForm } from "./liquid-forms-form";
 import { ProfileForm } from "./profile-form";
+import { ShelfTagSettingsForm } from "./shelf-tag-settings-form";
 
 export const generateMetadata = pageTitle("settings.title");
 
@@ -153,6 +155,22 @@ export default async function SettingsPage() {
               }}
               sample={sampleLabel(createTranslator(getMessages(locale)), pharmacy, branch, locale, now())}
               words={stickerWords(createTranslator(getMessages(locale)))}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      {user.role === "admin" && (
+        <Card id="shelf-tags" className="mt-6 max-w-5xl scroll-mt-20">
+          <CardHeader className="block">
+            <CardTitle>{t("shelfTags.settingsTitle")}</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">{t("shelfTags.settingsDescription")}</p>
+          </CardHeader>
+          <CardContent>
+            <ShelfTagSettingsForm
+              saved={{ widthMm: pharmacy.shelfTagWidthMm, heightMm: pharmacy.shelfTagHeightMm }}
+              unitLines={perUnitLines("box", createTranslator(getMessages("th")), createTranslator(getMessages("en")))}
+              today={todayInTimezone(pharmacy.timezone)}
             />
           </CardContent>
         </Card>

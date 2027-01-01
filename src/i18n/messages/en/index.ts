@@ -46,6 +46,8 @@ import roster from "./roster";
 import leave from "./leave";
 import schedule from "./schedule";
 import payroll from "./payroll";
+import shelfTags from "./shelfTags";
+import units from "./units";
 
 const messages = {
   common,
@@ -96,6 +98,8 @@ const messages = {
   leave,
   schedule,
   payroll,
+  shelfTags,
+  units,
 };
 
 export default messages;

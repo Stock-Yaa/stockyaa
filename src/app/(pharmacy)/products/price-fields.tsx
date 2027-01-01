@@ -5,7 +5,7 @@ import { useFormat, usePharmacy } from "@/components/pharmacy-context";
 import { Field, Input } from "@/components/ui/form";
 import type { Product } from "@/db/schema";
 import { useT } from "@/i18n/client";
-import { percentOff } from "@/lib/pricing";
+import { percentOff, priceFor } from "@/lib/pricing";
 import { cn, round2 } from "@/lib/utils";
 
 type Mode = "amount" | "percent";
@@ -24,18 +24,46 @@ const toNumber = (value: string) => {
 /**
  * The regular price plus the member and staff prices. Each of those is either
  * a fixed price or a percent off the regular price, and shows the price it
- * comes to as the user types.
+ * comes to as the user types. `locked` shows the saved prices without letting
+ * them be changed (staff); the server keeps them too.
  */
 export function PriceFields({
   product,
   errors,
+  locked = false,
 }: {
   product?: Product;
   errors: Record<string, string | undefined>;
+  locked?: boolean;
 }) {
   const t = useT();
-  const { currency } = usePharmacy();
+  const f = useFormat();
+  const { currency, priceRules } = usePharmacy();
   const [regular, setRegular] = useState(product ? String(product.salePrice) : "");
+
+  if (product && locked) {
+    return (
+      <>
+        <Field
+          label={t("products.salePriceWithCurrency", { currency })}
+          htmlFor="salePrice"
+          hint={t("products.pricesManagerOnly")}
+        >
+          <Input id="salePrice" name="salePrice" value={regular} readOnly className="bg-muted" />
+        </Field>
+        {(["member", "staff"] as const).map((level) => (
+          <Field key={level} label={t(FIELDS[level].label)} htmlFor={FIELDS[level].price}>
+            <Input
+              id={FIELDS[level].price}
+              value={f.money(priceFor(product, level, priceRules))}
+              readOnly
+              className="bg-muted"
+            />
+          </Field>
+        ))}
+      </>
+    );
+  }
 
   return (
     <>

@@ -1,12 +1,12 @@
-# Stockyaa: App Overview
+# StockYaa: App Overview
 
-Stockyaa is online pharmacy management software. Many pharmacies use it at the same time, and each one pays a subscription. It is built for Thailand first.
+StockYaa is online pharmacy management software. Many pharmacies use it at the same time, and each one pays a subscription. It is built for Thailand first.
 
-Each pharmacy uses Stockyaa to run its daily work: point of sale, stock with batch and expiry tracking, purchases from suppliers, customers, cash drawer, expenses, reports and AI insights.
+Each pharmacy uses StockYaa to run its daily work: point of sale, stock with batch and expiry tracking, purchases from suppliers, customers, cash drawer, expenses, reports and AI insights.
 
 ---
 
-## 1. Who uses Stockyaa
+## 1. Who uses StockYaa
 
 | Role | Who | What they do |
 | --- | --- | --- |

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { INVOICE_DATE_FORMATS, LABEL_PRESETS, LABEL_TEMPLATES, pharmacies } from "@/db/schema";
 import { MAX_LABEL_MM, MIN_LABEL_MM } from "@/lib/label-layout";
+import { MAX_TAG_MM, MIN_TAG_MM } from "@/lib/shelf-tags";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
@@ -290,6 +291,38 @@ export async function updateLabelSettings(formData: FormData): Promise<ActionSta
     .where(eq(pharmacies.id, pharmacy.id));
 
   revalidatePath("/settings");
+  return { ok: true, message: t("common.updated") };
+}
+
+const tagSide = (side: keyof typeof MIN_TAG_MM) =>
+  positiveInt.pipe(z.number().min(MIN_TAG_MM[side], "shelfTags.sizeRange").max(MAX_TAG_MM[side], "shelfTags.sizeRange"));
+const shelfTagSettingsSchema = z.object({
+  shelfTagWidthMm: tagSide("widthMm"),
+  shelfTagHeightMm: tagSide("heightMm"),
+});
+
+/** The size of the shelf price tags (admins); the dispensing label has its own. */
+export async function updateShelfTagSettings(formData: FormData): Promise<ActionState> {
+  const { user, pharmacy } = await requirePharmacy();
+  const t = await getT();
+  if (user.role !== "admin") return { ok: false, message: t("settings.adminOnly") };
+
+  const parsed = shelfTagSettingsSchema.safeParse(formToObject(formData));
+  if (!parsed.success) {
+    return {
+      ok: false,
+      fieldErrors: fieldErrorsFrom(parsed.error, (m) =>
+        t(m as MessageKey, {
+          min: `${MIN_TAG_MM.widthMm} × ${MIN_TAG_MM.heightMm}`,
+          max: `${MAX_TAG_MM.widthMm} × ${MAX_TAG_MM.heightMm}`,
+        }),
+      ),
+    };
+  }
+  const db = await getDb();
+  await db.update(pharmacies).set(parsed.data).where(eq(pharmacies.id, pharmacy.id));
+  revalidatePath("/settings");
+  revalidatePath("/products/tags");
   return { ok: true, message: t("common.updated") };
 }
 

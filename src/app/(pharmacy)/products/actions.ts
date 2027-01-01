@@ -23,7 +23,7 @@ import { searchTmtProducts, type TmtSearchResult } from "@/lib/drug-database";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
 import { fieldErrorsFrom, type ActionState } from "@/lib/action";
-import { branchChanged } from "@/lib/active-branch";
+import { branchChanged, isManager } from "@/lib/active-branch";
 import { requirePharmacy } from "@/lib/auth";
 import { MAX_PRODUCT_PHOTOS } from "@/lib/product-images";
 import { getFormat } from "@/lib/format-server";
@@ -98,7 +98,8 @@ async function saveFlagOverrides(
 /**
  * Creates a product, or updates it when the form carries an `id`. Products
  * are pharmacy-wide; a new product with an opening quantity also gets its
- * first batch, in the current branch.
+ * first batch, in the current branch. Staff can price a new product, but not
+ * change the prices of a saved one: theirs are ignored.
  */
 export async function saveProduct(formData: FormData): Promise<ActionState> {
   const { user, pharmacy, branch } = await requirePharmacy();
@@ -128,6 +129,9 @@ export async function saveProduct(formData: FormData): Promise<ActionState> {
     memberDiscount: rest.memberPrice === null ? rest.memberDiscount : null,
     staffDiscount: rest.staffPrice === null ? rest.staffDiscount : null,
   };
+  const { salePrice, memberPrice, staffPrice, memberDiscount, staffDiscount, ...withoutPrices } = values;
+  const prices = { salePrice, memberPrice, staffPrice, memberDiscount, staffDiscount };
+  const changes = isManager(user) ? { ...withoutPrices, ...prices } : withoutPrices;
   // Only opening stock is branch data; editing a product works from any branch.
   if (!id && openingQuantity > 0 && branchChanged(formData, branch)) {
     return { ok: false, message: t("branches.changedElsewhere") };
@@ -220,7 +224,7 @@ export async function saveProduct(formData: FormData): Promise<ActionState> {
       const updated = await db.transaction(async (tx) => {
         const rows = await tx
           .update(products)
-          .set(values)
+          .set(changes)
           .where(and(eq(products.id, id), eq(products.pharmacyId, pharmacy.id)))
           .returning({ id: products.id });
         if (rows.length > 0) await applyLegal(tx, id);

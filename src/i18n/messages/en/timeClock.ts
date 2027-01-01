@@ -9,7 +9,7 @@ const timeClock = {
   you: "You",
   youIn: "Clocked in since {time}.",
   youOut: "Not clocked in. Clocking in now records you at {branch}.",
-  selfHint: "Works on your own phone too, signed in to Stockyaa.",
+  selfHint: "Works on your own phone too, signed in to StockYaa.",
   pinTitle: "Clock in with a PIN",
   inNow: "Clocked in now: {branch}",
   nobodyIn: "Nobody is clocked in.",

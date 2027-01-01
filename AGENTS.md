@@ -8,7 +8,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# Stockyaa
+# StockYaa
 
 Multi-tenant pharmacy management SaaS. A **super admin** (`/superadmin`) creates pharmacies and manages their subscriptions; each **pharmacy admin** manages one pharmacy (`/dashboard`, `/pos`, `/products`, …). Target market is Thailand.
 
@@ -17,6 +17,8 @@ A pharmacy has one or more **branches** (`/branches`; the plan's `maxBranches` c
 The month's roster can be made from staff wishes: staff send them (and ask for leave or a changed shift) on `/staff/wishes`; managers answer, build a draft with the fixed rules of `src/lib/schedule.ts`, and approve it into the roster on `/staff/schedule`. Staff actions only write requests; after approval `roster_entries` is the truth, and every shift change passes `src/lib/roster-write.ts`. A notification with a `userId` is seen by that person only.
 
 A purchase can be filled in from photos of the supplier's bill (`/purchases/scan`, AI through the pharmacy's own OpenAI key in `src/lib/openai-vision.ts`). The AI only copies text; dates, matching, pack sizes and totals are worked out in `src/lib/bill-read.ts`, `bill-match.ts` and `bill-review.ts` (pure, tested). **Nothing the AI read reaches stock before a person ticks its row**: the app never sets `confirmed` itself, not even for remembered matches, and warnings about the whole bill need an answer. Free goods share the cost of the paid ones of the same product (the client's decision); a free row joins its paid row in `joinFreeRows`. It saves through `createPurchase`, like a purchase typed by hand.
+
+Shelf price tags (`/products/tags`, A4 or stickers; layout and bars in `src/lib/shelf-tags.ts` and `barcode.ts`, pure, tested) are printed per branch. `shelf_tag_prints` keeps the **price on the last tag** of each product in each branch, and a product needs a new tag when that differs from `salePrice`. It is written only after a person says the tags came out, and `checkTags` refuses to print prices that changed while the page was open. Unit names in both languages: `src/lib/units.ts`. Only admins and managers change the prices of a saved product (`saveProduct` ignores them from staff); anyone can price a new one.
 
 ## Standing requirements
 
