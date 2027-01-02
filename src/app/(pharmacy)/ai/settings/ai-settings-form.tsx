@@ -27,6 +27,7 @@ import { Input, Label, Select } from "@/components/ui/form";
 import { useFormAction } from "@/components/ui/use-form-action";
 import { useT } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/messages";
+import { AI_PROVIDER_INFO, AI_PROVIDERS } from "@/lib/ai-providers";
 import type { AiSettings } from "@/lib/ai-settings";
 import { cn } from "@/lib/utils";
 import { removeAiKey, saveAiSettings, testAiKey } from "./actions";
@@ -55,56 +56,106 @@ const SEVERITIES: MessageKey[] = [
   "aiSettings.severityMajor",
 ];
 
-/** OpenAI key, feature switches and advanced options, saved together. */
+/** AI provider and its key, feature switches and advanced options, saved together. */
 export function AiSettingsForm({ settings }: { settings: AiSettings }) {
   const t = useT();
   const keyRef = useRef<HTMLInputElement>(null);
   const [testing, startTest] = useTransition();
+  const [provider, setProvider] = useState(settings.provider);
+  const info = AI_PROVIDER_INFO[provider];
+  const names = { provider: info.name };
+  const savedKey = settings.savedKeys[provider];
+  // The field is named after the provider, so an error never shows at the other one.
+  const keyField = `${provider}Key`;
   const [enabled, setEnabled] = useState({
     predictionsEnabled: settings.predictionsEnabled,
     expiryEnabled: settings.expiryEnabled,
   });
-  const { onSubmit, pending, errors } = useFormAction(saveAiSettings, {
+  const { onSubmit, onChange, pending, errors } = useFormAction(saveAiSettings, {
     onSuccess: () => {
       if (keyRef.current) keyRef.current.value = "";
     },
   });
 
   function test() {
-    const typed = keyRef.current?.value ?? "";
+    const data = new FormData();
+    data.set("provider", provider);
+    data.set(keyField, keyRef.current?.value ?? "");
     startTest(async () => {
-      const result = await testAiKey(typed);
+      const result = await testAiKey(data);
       if (result?.ok) toast.success(result.message);
       else if (result?.message) toast.error(result.message);
     });
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid max-w-4xl gap-6">
+    <form onSubmit={onSubmit} onChange={onChange} className="grid max-w-4xl gap-6">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
             <KeyRound className="size-5 text-info" />
-            {t("aiSettings.keyTitle")}
+            {t("aiSettings.providerTitle")}
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-5">
+          <fieldset>
+            <legend className="text-sm font-medium">{t("aiSettings.providerLabel")}</legend>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              {AI_PROVIDERS.map((value) => {
+                const hint = settings.savedKeys[value];
+                return (
+                  <label
+                    key={value}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-3 rounded-lg border p-4 text-sm transition-colors",
+                      value === provider ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="provider"
+                      value={value}
+                      checked={value === provider}
+                      onChange={() => setProvider(value)}
+                      className="mt-0.5 size-4 shrink-0 accent-primary"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2 font-medium">
+                        {AI_PROVIDER_INFO[value].name} ({AI_PROVIDER_INFO[value].product})
+                        {value === settings.provider && hint !== null && (
+                          <Badge tone="success">{t("aiSettings.inUse")}</Badge>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {hint === null ? t("aiSettings.noKeySaved") : t("aiSettings.keyEnding", { hint })}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">{t("aiSettings.providerHint")}</p>
+          </fieldset>
+
           <div>
-            <Label htmlFor="openaiKey">{t("aiSettings.keyLabel")}</Label>
+            <Label htmlFor={keyField}>{t("aiSettings.keyLabel", names)}</Label>
             <div className="mt-1.5 flex gap-3">
               <Input
+                // A new field for each provider: a key typed for one is never sent to the other.
+                key={provider}
                 ref={keyRef}
-                id="openaiKey"
-                name="openaiKey"
+                id={keyField}
+                name={keyField}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
                 placeholder={
-                  settings.hasKey
-                    ? t("aiSettings.keyReplacePlaceholder", { hint: settings.keyHint ?? "" })
-                    : "sk-..."
+                  savedKey === null
+                    ? info.keyExample
+                    : t("aiSettings.keyReplacePlaceholder", { hint: savedKey })
                 }
-                aria-invalid={errors.openaiKey ? true : undefined}
+                aria-invalid={errors[keyField] ? true : undefined}
+                aria-describedby={errors[keyField] ? `${keyField}-error` : undefined}
                 className="h-11 min-w-0 flex-1 font-mono placeholder:font-sans"
               />
               <Button
@@ -118,18 +169,26 @@ export function AiSettingsForm({ settings }: { settings: AiSettings }) {
                 {t("aiSettings.test")}
               </Button>
             </div>
-            {errors.openaiKey && <p className="mt-1.5 text-xs text-destructive">{errors.openaiKey}</p>}
+            {errors[keyField] && (
+              <p id={`${keyField}-error`} className="mt-1.5 text-xs text-destructive">
+                {errors[keyField]}
+              </p>
+            )}
+            {provider !== settings.provider && savedKey !== null && (
+              <p className="mt-1.5 text-xs text-warning">{t("aiSettings.switchNotSaved", names)}</p>
+            )}
           </div>
 
-          {settings.hasKey ? (
+          {savedKey !== null && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm">
               <span className="flex items-center gap-2 text-success">
                 <ShieldCheck className="size-4 shrink-0" />
-                {t("aiSettings.keySaved", { hint: settings.keyHint ?? "" })}
+                {t("aiSettings.keySaved", { hint: savedKey })}
               </span>
               <ConfirmButton
-                action={removeAiKey}
-                body={t("aiSettings.removeKeyBody")}
+                key={provider}
+                action={removeAiKey.bind(null, provider)}
+                body={t("aiSettings.removeKeyBody", names)}
                 confirmLabel={t("aiSettings.removeKey")}
                 destructive
                 type="button"
@@ -140,31 +199,26 @@ export function AiSettingsForm({ settings }: { settings: AiSettings }) {
                 {t("aiSettings.removeKey")}
               </ConfirmButton>
             </div>
-          ) : null}
+          )}
 
           <div className="rounded-lg border border-info/30 bg-info/10 p-4 text-sm">
             <p className="flex items-center gap-2 font-medium">
               <Info className="size-4 shrink-0 text-info" />
-              {t("aiSettings.howTitle")}
+              {t("aiSettings.howTitle", names)}
             </p>
             <ol className="mt-2 ml-6 list-decimal space-y-1 text-muted-foreground">
               <li>
-                {t("aiSettings.howVisit")}{" "}
-                <a
-                  href="https://platform.openai.com/api-keys"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-info hover:underline"
-                >
-                  platform.openai.com/api-keys
-                  <ExternalLink className="size-3" />
-                </a>
+                {t("aiSettings.howVisit")} <OutsideLink href={info.keysUrl} />
               </li>
-              <li>{t("aiSettings.howSignIn")}</li>
-              <li>{t("aiSettings.howCreate")}</li>
+              <li>{t("aiSettings.howSignIn", names)}</li>
+              <li>{t("aiSettings.howCreate", { button: info.createButton })}</li>
+              {provider === "anthropic" && <li>{t("aiSettings.howScope")}</li>}
               <li>{t("aiSettings.howPaste")}</li>
+              <li>
+                {t("aiSettings.howCredit")} <OutsideLink href={info.billingUrl} />
+              </li>
             </ol>
-            <p className="mt-3 text-xs text-muted-foreground">{t("aiSettings.keyPrivacy")}</p>
+            <p className="mt-3 text-xs text-muted-foreground">{t("aiSettings.keyPrivacy", names)}</p>
           </div>
         </CardContent>
       </Card>
@@ -234,6 +288,20 @@ export function AiSettingsForm({ settings }: { settings: AiSettings }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+function OutsideLink({ href }: { href: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-medium wrap-anywhere text-info hover:underline"
+    >
+      {href.replace("https://", "")}
+      <ExternalLink className="ml-1 inline size-3" />
+    </a>
   );
 }
 

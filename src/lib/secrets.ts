@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 /*
- * Encryption for secrets kept in the database, such as a pharmacy's OpenAI
+ * Encryption for secrets kept in the database, such as a pharmacy's AI
  * API key: AES-256-GCM with a key derived from ENCRYPTION_SECRET. Changing
  * that secret makes the stored values unreadable (they must be entered again).
  */

@@ -18,7 +18,7 @@ import { limitJobs, readBillPhoto } from "./read-photo";
 const MAX_PAGES = 10;
 // Bills are dense: keep more detail than for other photos.
 const BILL_PHOTO_SIDE = 2200;
-// Enough to be quick, few enough for a phone's memory and a new OpenAI account's limits.
+// Enough to be quick, few enough for a phone's memory and a new AI account's limits.
 const PAGES_AT_ONCE = 3;
 
 export type SupplierOption = { id: string; name: string; taxId: string | null };
@@ -52,6 +52,7 @@ export function BillScan({
   expirySoonDays,
   canEditClass,
   today,
+  aiProvider,
 }: {
   suppliers: SupplierOption[];
   products: ReviewProduct[];
@@ -60,6 +61,8 @@ export function BillScan({
   expirySoonDays: number;
   canEditClass: boolean;
   today: string;
+  /** The name of the AI provider that gets the photos. */
+  aiProvider: string;
 }) {
   const t = useT();
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -259,7 +262,7 @@ export function BillScan({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-xl text-xs text-muted-foreground">{t("billScan.privacy")}</p>
+          <p className="max-w-xl text-xs text-muted-foreground">{t("billScan.privacy", { provider: aiProvider })}</p>
           <Button onClick={check} disabled={!ready || busy || matching}>
             {matching && <Loader2 className="animate-spin" />}
             {matching ? t("billScan.checking") : t("billScan.check")}

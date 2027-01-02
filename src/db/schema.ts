@@ -14,6 +14,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { AI_PROVIDERS } from "../lib/ai-providers";
 
 const money = (name: string) =>
   numeric(name, { precision: 12, scale: 2, mode: "number" });
@@ -1977,17 +1978,21 @@ export const refillReminders = pgTable(
 );
 
 /**
- * A pharmacy's AI settings: its OpenAI API key and which AI features are on.
- * No row means the defaults (no key, every feature on). The key is stored
- * encrypted (src/lib/secrets.ts) and never sent back to the browser.
+ * A pharmacy's AI settings: the AI provider it uses, its API keys and which AI
+ * features are on. No row means the defaults (no key, every feature on). Keys
+ * are stored encrypted (src/lib/secrets.ts) and never sent back to the browser.
+ * The key of the provider that is not in use stays, so switching back is easy.
  */
 export const aiSettings = pgTable("ai_settings", {
   pharmacyId: uuid("pharmacy_id")
     .primaryKey()
     .references(() => pharmacies.id, { onDelete: "cascade" }),
+  provider: text("provider", { enum: AI_PROVIDERS }).notNull().default("openai"),
   openaiKey: text("openai_key"),
   // Last characters of the key, to show which key is saved.
   openaiKeyHint: text("openai_key_hint"),
+  anthropicKey: text("anthropic_key"),
+  anthropicKeyHint: text("anthropic_key_hint"),
   predictionsEnabled: boolean("predictions_enabled").notNull().default(true),
   expiryEnabled: boolean("expiry_enabled").notNull().default(true),
   updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),

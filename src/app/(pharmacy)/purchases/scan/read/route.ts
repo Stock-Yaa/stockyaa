@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { getDb } from "@/db";
 import type { MessageKey } from "@/i18n/messages";
 import { getT } from "@/i18n/server";
+import { AI_PROVIDER_INFO, type AiProvider } from "@/lib/ai-providers";
 import { requirePharmacy } from "@/lib/auth";
 import { keepBillPhoto, removeUnusedBillPhotos } from "@/lib/bill-photos";
 import {
@@ -12,7 +13,7 @@ import {
   parsePrintedDate,
 } from "@/lib/bill-read";
 import { todayInTimezone } from "@/lib/dates";
-import { readPhoto, type VisionError } from "@/lib/openai-vision";
+import { readPhoto, type VisionError } from "@/lib/photo-reader";
 import { MAX_PHOTO_BYTES, type BillReading, type PackReading, type ReadFailed } from "../read-photo";
 
 /*
@@ -22,7 +23,7 @@ import { MAX_PHOTO_BYTES, type BillReading, type PackReading, type ReadFailed } 
  *
  * Nothing here touches stock: the result fills a form, and createPurchase
  * (../../actions) saves what a person checked. The AI is paid for by the
- * pharmacy's own OpenAI key.
+ * pharmacy's own key, at the provider it chose (OpenAI or Anthropic).
  */
 
 // Reading a dense page can take longer than a host's default limit.
@@ -34,6 +35,7 @@ const ERROR_KEYS: Record<VisionError, MessageKey> = {
   noKey: "billScan.noKey",
   keyUnreadable: "aiSettings.keyUnreadable",
   keyRejected: "aiSettings.testUnauthorized",
+  noModel: "aiSettings.noModel",
   noCredit: "billScan.noCredit",
   spendLimit: "billScan.spendLimit",
   tooBusy: "billScan.tooBusy",
@@ -45,6 +47,11 @@ export async function POST(request: Request) {
   const { pharmacy } = await requirePharmacy();
   const t = await getT();
   const failed = (key: MessageKey) => Response.json({ ok: false, message: t(key) } satisfies ReadFailed);
+  const notRead = ({ error, provider }: { error: VisionError; provider: AiProvider }) =>
+    Response.json({
+      ok: false,
+      message: t(ERROR_KEYS[error], { provider: AI_PROVIDER_INFO[provider].name }),
+    } satisfies ReadFailed);
   // Each reading costs the pharmacy money: only its own pages may ask for one.
   if (request.headers.get("sec-fetch-site") === "cross-site") return new Response(null, { status: 403 });
 
@@ -63,7 +70,7 @@ export async function POST(request: Request) {
       photo,
       mimeType: file.type,
     });
-    if (!result.ok) return failed(ERROR_KEYS[result.error]);
+    if (!result.ok) return notRead(result);
     const { lot, expiry, unclear } = result.data;
     const expiryDate = parsePrintedDate(expiry, todayInTimezone(pharmacy.timezone));
     const batchNumber = lot?.trim().slice(0, 100) || null;
@@ -83,7 +90,7 @@ export async function POST(request: Request) {
     photo,
     mimeType: file.type,
   });
-  if (!result.ok) return failed(ERROR_KEYS[result.error]);
+  if (!result.ok) return notRead(result);
   const page = result.data;
   if (!page.is_supplier_bill) return failed("billScan.notABill");
   // Returned goods must never be added to stock.

@@ -7,6 +7,7 @@ import { getDb } from "@/db";
 import { categories, products, suppliers } from "@/db/schema";
 import { getT } from "@/i18n/server";
 import { canSwitchBranch } from "@/lib/active-branch";
+import { AI_PROVIDER_INFO } from "@/lib/ai-providers";
 import { getAiSettings } from "@/lib/ai-settings";
 import { requirePharmacy } from "@/lib/auth";
 import { todayInTimezone } from "@/lib/dates";
@@ -75,6 +76,7 @@ export default async function ScanBillPage() {
           expirySoonDays={pharmacy.expiryAlertDays}
           canEditClass={user.role === "admin"}
           today={todayInTimezone(pharmacy.timezone)}
+          aiProvider={AI_PROVIDER_INFO[ai.provider].name}
         />
       ) : (
         <EmptyState

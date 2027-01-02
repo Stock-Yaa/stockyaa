@@ -253,6 +253,13 @@
       "when": 1798795415371,
       "tag": "0035_shelf_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798806015764,
+      "tag": "0036_ai_provider",
+      "breakpoints": true
     }
   ]
 }
